@@ -376,7 +376,7 @@ struct CompileOptions {
     bool replay = true;               ///< reuse the compiled plan when the frame's shape repeats
     bool skipUnchanged = true;        ///< skip the whole frame when nothing changed (no history reads)
     std::uint32_t fusionBudget = 96;  ///< max recomputed nodes accepted when inlining a producer
-    int debug = -1;                   ///< -1: read MACRO_RENDER_DEBUG; 0 quiet; 1 plan; 2 plan + generated Slang
+    int debug = -1;                   ///< -1: Switches::debug; 0 quiet; 1 plan; 2 plan + generated Slang
 };
 
 /// Bench hook (report A: what do storage bounds checks cost?): false drops the checks from emitted Vulkan kernels.
@@ -438,7 +438,7 @@ struct FrameStats {
 enum class PresentMode : std::uint8_t { VSync, LowLatency, Immediate };
 
 
-/// Which layer-3 backend runs the compiled frames. Default = MACRO_RENDER_BACKEND ("vulkan" or "software"),
+/// Which layer-3 backend runs the compiled frames. Default = Switches::defaultBackend ("vulkan", "metal", else software),
 /// else Software natively; WebGPU in the Web build. A requested backend that is unavailable falls back to Software
 /// (BackendError() says why).
 enum class Backend : std::uint8_t { Default, Software, Vulkan, WebGpu, Metal };

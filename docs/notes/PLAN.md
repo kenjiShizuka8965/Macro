@@ -292,7 +292,7 @@ Q. Later (needs a decision or the user): NEDO cloth, .blend import, distributed 
 2. GPU perf/watt report F (docs/research/reports/2026-12-23-F-...): F2 matrix path double buffering, F4 native raster
    chains, F5 per-draw constants from the record, F6 subgroup ops, F7 uvec4 uniforms + vector stores, F8 float4 vertex
    loads, F9 copy kernel shape + driver copy op, F10 software backend tiling - each measured on CI
-3. Item 7 rest: HDR display output [done 24 Dec: Vulkan scRGB / HDR10 + hdr metadata, Metal EDR, HDR tone-map peak; MACRO_HDR=1; WebGPU extended canvas left]
+3. Item 7 rest: HDR display output [done 24 Dec: Vulkan scRGB / HDR10 + hdr metadata, Metal EDR, HDR tone-map peak; display.hdr setting (was MACRO_HDR=1); WebGPU extended canvas left]
 4. Item 6: instanced + VAT draws in the RT BVH; selective RT (benefit map, blue-noise subset, compacted pixel list,
    temporal accumulation); bake tracer starting with 1-ray AO (then lightmaps / probes)
 5. Item 5: hardware video - VUI colour matrix / range, GL GPU conversion, FFmpeg Vulkan hwaccel on our VkDevice,

@@ -11,6 +11,7 @@
 //     frames late; a plain Readback logs a warning once and stays empty.
 //   - no GPU timestamps (an optional feature): FrameStats::steps has the CPU side only.
 #include "macro/core/Log.hpp"
+#include "macro/gfx/Switches.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <chrono>
@@ -81,8 +82,7 @@ public:
         if (!wgpu_available()) { error = "no WebGPU device (the browser has no WebGPU, or MacroWebGpu.init was not awaited)"; return false; }
         m_maxHeapBytes = std::uint64_t(wgpu_max_heap_kib()) * 1024;
         m_float32Blend = wgpu_float32_blendable() != 0;
-        const char* noSubgroups = std::getenv("MACRO_GFX_NO_SUBGROUPS");
-        m_subgroupSize = noSubgroups ? 0u : std::uint32_t(std::max(wgpu_subgroup_size(), 0));
+        m_subgroupSize = !GetSwitches().subgroups ? 0u : std::uint32_t(std::max(wgpu_subgroup_size(), 0));
         SetWgslSubgroups(m_subgroupSize > 0);
         m_copy = Pipeline(kKernelPipeline, kWgslCopy);
         m_pack = Pipeline(kPackPipeline, kWgslPack);

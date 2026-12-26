@@ -10,12 +10,12 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 ## 24 Dec batch
 
 ### M1. HDR output (Windows with HDR on, or a Mac with an EDR / XDR screen)
-- Run: `MACRO_HDR=1 lab3d --scene 2 --renderer gfx` (PowerShell: `$env:MACRO_HDR=1`). Optional:
-  `MACRO_HDR_PAPER_WHITE=<your Windows "SDR content brightness" in nits, ~200>`, `MACRO_HDR_PEAK=<display peak, e.g. 1000>`.
+- Run: `lab3d --scene 2 --renderer gfx --set display.hdr=on` (or turn on Display > HDR output in the menu; it applies live).
+  Optional: `--set display.hdr_paper_white=<your Windows "SDR content brightness" in nits, ~200>`, `--set display.hdr_peak=<display peak, e.g. 1000>`.
 - Expect: the log says nothing about "HDR asked for, but ..."; skies / sun glints / emissive look brighter than
   the UI text; UI / text look the same brightness as in SDR mode; no washed-out or crushed look.
 - Report: does it look washed out, too dark, oversaturated? Does the UI look too bright/dim compared to other apps?
-  Which path did it take (run with `MACRO_RENDER_DEBUG=1`: swapchain "format 97" = scRGB, "format 64" = HDR10).
+  Which path did it take (run with `--set dev.gfx.debug=1`: swapchain "format 97" = scRGB, "format 64" = HDR10).
 
 ### M2. Night sky / eclipse (any GPU)
 - Run scene 2, press C (sky). "," / "." step half hours (starts at totality, 12 Aug 2026 over Bilbao, 18:27).
@@ -108,7 +108,7 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 - `zig build wasm-test` on the Macs: runs the AArch64 JIT on real hardware for the first time (it was only checked under qemu) - report the "performance (jit)" line and whether it passes.
 
 ## Steam (modules/steam) - needs a machine with Steam signed in
-- Put libsteam_api (from the Steamworks SDK redistributable_bin) next to a test build; run `MACRO_MODULE_TEST=steam module_tests`: it should print "steam: signed in as <you>".
+- Put libsteam_api (from the Steamworks SDK redistributable_bin) next to a test build; run `module_tests --only=steam`: it should print "steam: signed in as <you>".
 - Spacewar (480) achievements: unlock + StoreStats shows the Steam toast; overlay Shift+Tab sets OverlayActive.
 - Two machines: CreateLobby / JoinLobby / FindLobbies; SteamTransport ping between them.
 

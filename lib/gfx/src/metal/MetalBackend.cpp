@@ -14,6 +14,7 @@
 //   - 2 frames in flight: a slot's command buffer is waited for before the slot is reused;
 //   - window: a CAMetalLayer on the NSView, present = letterboxed blit shader into the drawable.
 #include "macro/core/Log.hpp"
+#include "macro/gfx/Switches.hpp"
 #include "../Backend.hpp"
 
 #include "macro/core/GraphicsBackends.hpp"
@@ -175,7 +176,7 @@ public:
         c.subgroupSize = 32, c.float16 = true, c.int64 = true, c.fragmentStores = true;
         c.fragmentInterlock = Send<bool>(m_device, "areRasterOrderGroupsSupported"); // (raster order groups: Apple GPUs)
         c.textureBC7 = m_nativeSupported && Send<bool, SEL>(m_device, "respondsToSelector:", sel_registerName("supportsBCTextureCompression")) &&
-                       Send<bool>(m_device, "supportsBCTextureCompression") && !std::getenv("MACRO_GFX_NO_BC7"); // (Apple silicon Macs)
+                       Send<bool>(m_device, "supportsBCTextureCompression") && GetSwitches().bc7; // (Apple silicon Macs)
         c.matrixUnits = family(kApple7);                                  // simdgroup_matrix (M1 and later)
         c.tensorOps = TensorOpsAvailable();                               // Metal 4 tensor ops (macOS 26+: a probe kernel compiles)
         c.rayQuery = m_rayQuery; // (enabled: supportsRaytracing, Metal 3 argument buffers, MACRO_GFX_RAY_QUERY not 0)
@@ -217,14 +218,12 @@ public:
         m_pack = ComputePipeline(kMslPack);
         if (!m_pack) { error = "the Metal shader compiler rejected the built-in shaders"; return false; }
         // Native textures (TextureMode::Filtered): Metal 3 argument buffers, written as gpuResourceIDs.
-        const char* off = std::getenv("MACRO_GFX_NATIVE_TEXTURES"); // "0": Exact everywhere (A/B comparisons)
-        m_nativeSupported = Send<bool, NSUInteger>(m_device, "supportsFamily:", kGpuFamilyMetal3) && !(off && off[0] == '0');
+        m_nativeSupported = Send<bool, NSUInteger>(m_device, "supportsFamily:", kGpuFamilyMetal3) && GetSwitches().nativeTextures; // (off: Exact, A/B)
         if (m_nativeSupported) {
             m_textureTable = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", kNativeTextureSlots * 8, kResourceShared);
             m_nativeSupported = m_textureTable != nullptr;
             { // ray queries: Metal ray tracing + gpuResourceID argument buffers (the same Metal 3 layout)
-                const char* rayOff = std::getenv("MACRO_GFX_RAY_QUERY");
-                m_rayQuery = Send<bool>(m_device, "supportsRaytracing") && !(rayOff && rayOff[0] == '0');
+                m_rayQuery = Send<bool>(m_device, "supportsRaytracing") && GetSwitches().rayQueryDevice;
             }
         }
         m_heapState.nativeTextures = m_nativeSupported;
@@ -964,7 +963,7 @@ private:
         // Fast maths (Metal's default): measured on an M5, Turbo Racers 1.16 W -> 0.79 W at 60 fps. Results differ from
         // the software backend in the last bits of pow/exp/sin. MACRO_METAL_FAST_MATH=0 gives exact IEEE maths (the
         // cross-backend tests use it).
-        static const bool fast = [] { const char* e = std::getenv("MACRO_METAL_FAST_MATH"); return !e || *e != '0'; }();
+        const bool fast = GetSwitches().metalFastMath;
         if (Send<bool, SEL>(options, "respondsToSelector:", sel_registerName("setMathMode:"))) {
             Send<void, long>(options, "setMathMode:", fast ? 2 : 0); // MTLMathModeFast / MTLMathModeSafe
         } else {
@@ -988,8 +987,7 @@ private:
     /// Performance Primitives headers); the failure is logged once. MACRO_METAL_TENSOR_OPS=0 turns them off.
     bool TensorOpsAvailable() const {
         if (m_tensorProbe < 0) {
-            const char* e = std::getenv("MACRO_METAL_TENSOR_OPS");
-            bool ok = !(e && *e == '0');
+            bool ok = GetSwitches().metalTensorOps;
             if (ok) {
                 id pipeline = const_cast<MetalBackend*>(this)->ComputePipeline(TensorMatMulMsl(64, 32, 32, 0, 1, 2, false, true));
                 ok = pipeline != nullptr;
@@ -1020,7 +1018,7 @@ private:
     }
     bool ArchivesSupported() const {
         return m_device && Send<bool, SEL>(m_device, "respondsToSelector:", sel_registerName("newBinaryArchiveWithDescriptor:error:")) &&
-               !(std::getenv("MACRO_METAL_ARCHIVE") && *std::getenv("MACRO_METAL_ARCHIVE") == '0');
+               GetSwitches().metalArchive;
     }
     std::string ArchiveTempPath() const { // (the archive API reads and writes files: a private temporary one)
         const char* dir = std::getenv("TMPDIR"); // (macOS: the user's private temporary folder)
@@ -1247,14 +1245,8 @@ private:
     std::set<std::string> m_depthInitialised;       ///< depth buffers drawn into (loadable)
     id m_depthStates[2][2] = {};                    ///< [test][write]
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, id> m_targets;
-    bool m_profiling = [] {
-        const char* env = std::getenv("MACRO_GPU_PROFILE");
-        return env && *env && *env != '0';
-    }();
-    int m_debug = [] {
-        const char* env = std::getenv("MACRO_RENDER_DEBUG");
-        return env ? std::atoi(env) : 0;
-    }();
+    bool m_profiling = GetSwitches().gpuProfile;
+    int m_debug = GetSwitches().debug;
 };
 
 } // namespace

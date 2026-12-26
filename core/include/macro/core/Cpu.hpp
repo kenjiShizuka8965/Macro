@@ -30,8 +30,11 @@ struct CpuFeatures {
 };
 
 const CpuFeatures& DetectCpu();
-/// The best level this CPU (and OS) supports, lowered by MACRO_SIMD if set. Decided once per process.
+/// The best level this CPU (and OS) supports, lowered by SetSimdCeiling. Decided at the first call (kernels pick
+/// their code then): set the ceiling before (the engine: dev.cpu.simd, applied at start).
 SimdLevel ChosenSimd();
+/// A ceiling for testing the slower paths (Scalar..Avx512; Neon machines ignore it).
+void SetSimdCeiling(SimdLevel ceiling);
 const char* SimdName(SimdLevel level);
 /// Every detected feature, for the log: "avx2 fma f16c avx512f ... vnni" / "neon dotprod fp16 bf16 i8mm sme2".
 const char* CpuFeatureSummary();

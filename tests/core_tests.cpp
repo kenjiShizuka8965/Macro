@@ -1,5 +1,6 @@
 // Minimal self-contained test runner for the core module (no external framework).
 #include <algorithm>
+#include "TestArgs.hpp"
 #include <cstdio>
 #include "macro/core/Bvh.hpp"
 #include "macro/core/EntityIndex.hpp"
@@ -2815,6 +2816,29 @@ void TestDsp() {
     CHECK(itdMs > 0.55f && itdMs < 0.75f && eR > eL * 2.0f);
 }
 
+/// Text and Integer settings: a text value saved / loaded / overridden; integers snapped to whole steps and clamped.
+void TestSettingKinds() {
+    Settings s;
+    s.Load("dev.gfx.vulkanDevice = Radeon\n");
+    CHECK(s.Define({.key = "dev.gfx.vulkanDevice", .label = "Vulkan device", .category = "Developer", .kind = SettingKind::Text}));
+    CHECK(s.GetText("dev.gfx.vulkanDevice") == "Radeon" && s.Get("dev.gfx.vulkanDevice") == 0.0);
+    s.Override("dev.gfx.vulkanDevice", " GeForce ");
+    CHECK(s.GetText("dev.gfx.vulkanDevice") == "GeForce" && s.IsOverridden("dev.gfx.vulkanDevice"));
+    CHECK(s.SetText("dev.gfx.vulkanDevice", "Arc") && s.Save().find("dev.gfx.vulkanDevice = Arc") != std::string::npos);
+    CHECK(s.SetText("dev.gfx.vulkanDevice", "") && s.Save().find("vulkanDevice") == std::string::npos); // (back to the default: not saved)
+    CHECK(s.Describe("dev.gfx.vulkanDevice") == "(none)" && s.Listing().find("text") != std::string::npos);
+    CHECK(s.Define({.key = "game.lives", .label = "Lives", .kind = SettingKind::Integer, .defaultValue = 3, .min = 1, .max = 9}));
+    CHECK(s.Set("game.lives", 4.6) && s.GetInt("game.lives") == 5);
+    CHECK(s.Set("game.lives", 40) && s.GetInt("game.lives") == 9);
+    CHECK(s.Define({.key = "game.even", .label = "Even", .kind = SettingKind::Integer, .defaultValue = 2, .min = 0, .max = 10, .step = 2}));
+    CHECK(s.Set("game.even", 5.2) && s.GetInt("game.even") == 6 && s.GetFloat("game.even") == 6.0f);
+    s.Override("game.lives", "2");
+    CHECK(s.GetInt("game.lives") == 2 && s.GetText("game.lives").empty());
+    // many settings: lookups stay right (the index)
+    for (int i = 0; i < 300; ++i) { s.Define({.key = "bulk." + std::to_string(i), .kind = SettingKind::Integer, .defaultValue = double(i), .min = 0, .max = 1000}); }
+    CHECK(s.GetInt("bulk.0") == 0 && s.GetInt("bulk.299") == 299 && s.GetInt("game.even") == 6 && !s.Has("bulk.300"));
+}
+
 /// Choice settings whose options come and go (microphones): the saved choice survives being unplugged.
 void TestDynamicChoices() {
     Settings s;
@@ -3487,8 +3511,8 @@ void TestSvg() {
     const auto red = at(25, 25), blue = at(75, 25), ring = at(75, 10 + 1), hole = at(25, 75), solid = at(13, 75), gradL = at(57, 60), gradR = at(93, 60), orange = at(70, 72), empty = at(99, 99);
     std::printf("svg: %zu shapes; red (%d %d %d %d) blue (%d %d %d) stroke (%d %d %d) hole alpha %d solid alpha %d gradient %d -> %d orange (%d %d %d) empty alpha %d\n",
                 svg.shapes.size(), red[0], red[1], red[2], red[3], blue[0], blue[1], blue[2], ring[0], ring[1], ring[2], hole[3], solid[3], gradL[0], gradR[0], orange[0], orange[1], orange[2], empty[3]);
-    if (std::getenv("MACRO_SVG_DUMP")) { // (a PPM to look at)
-        if (std::FILE* f = std::fopen(std::getenv("MACRO_SVG_DUMP"), "wb")) {
+    if (macro::testing::TestArg("svg-dump")) { // (a PPM to look at)
+        if (std::FILE* f = std::fopen(macro::testing::TestArg("svg-dump"), "wb")) {
             std::fprintf(f, "P6 100 100 255\n");
             for (std::size_t i = 0; i < 100 * 100; ++i) { const int a = px[i * 4 + 3]; for (int c = 0; c < 3; ++c) { std::fputc(px[i * 4 + std::size_t(c)] * a / 255 + 255 - a, f); } }
             std::fclose(f);
@@ -5559,7 +5583,8 @@ static void TestOpenType() {
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
+    macro::testing::InitTestArgs(argc, argv);
     // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
     // line buffering: unbuffered there)
 #if defined(_WIN32)
@@ -5608,6 +5633,7 @@ int main() {
     TestPlayerActions();
     TestBodyIk();
     TestRetarget();
+    TestSettingKinds();
     TestDynamicChoices();
     TestDsp();
     TestSplats();

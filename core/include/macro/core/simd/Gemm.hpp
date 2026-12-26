@@ -20,5 +20,7 @@ void Sgemm(int m, int n, int k, const float* a, int lda, const float* b, int ldb
            IJobSystem* jobs = nullptr);
 /// Which kernel Sgemm uses on this machine ("avx512 8x32", "avx2 6x16", "neon 8x12", "accelerate", "scalar 4x8").
 const char* SgemmKernelName();
+/// macOS: use our own kernels instead of Accelerate (comparisons). Set before the first Sgemm (dev.cpu.ownGemm).
+void SetSgemmOwnKernels(bool own);
 
 } // namespace macro

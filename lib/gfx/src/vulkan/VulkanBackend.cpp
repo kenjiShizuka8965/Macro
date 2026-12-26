@@ -16,8 +16,9 @@
 //     the submissions in order, and each command buffer starts with a global barrier against the previous one.
 //   - Windows: AttachWindow makes a surface and swapchain; the Present step copies its heap image into a staging
 //     image and blits that to the swapchain image (scaled to fit, flipped to top-down, sRGB-encoded by the blit).
-// Debugging: MACRO_VK_VALIDATION=1 enables Khronos' validation layer; MACRO_VK_DEVICE=<text> picks a device by name.
+// Debugging: Switches::vulkanValidation enables Khronos' validation layer; Switches::vulkanDevice picks a device by name.
 #include "macro/core/Log.hpp"
+#include "macro/gfx/Switches.hpp"
 #include "macro/core/Utf8Path.hpp"
 #include <algorithm>
 #include <atomic>
@@ -43,12 +44,12 @@ std::atomic<int> g_vulkanValidationErrors{0};
 int VulkanValidationErrors() { return g_vulkanValidationErrors.load(); }
 
 namespace {
-/// MACRO_GFX_DUMP_SPIRV=dir: every shader module this backend creates is written there too (CI runs spirv-val on them).
+/// Switches::dumpSpirv (a folder): every shader module this backend creates is written there too (CI runs spirv-val on them).
 void DumpSpirv(const std::uint32_t* words, std::size_t bytes, const char* kind) {
-    static const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV");
-    if (!dir || !*dir) { return; }
+    const std::string dir = GetSwitches().dumpSpirv;
+    if (dir.empty()) { return; }
     static std::atomic<int> counter{0};
-    const std::string path = std::string(dir) + "/" + kind + std::to_string(counter++) + ".spv";
+    const std::string path = dir + "/" + kind + std::to_string(counter++) + ".spv";
     if (std::FILE* file = macro::OpenFileUtf8(path, "wb")) { std::fwrite(words, 1, bytes, file), std::fclose(file); }
 }
 } // namespace
@@ -387,8 +388,7 @@ bool VulkanBackend::CreateInstance(std::string& error) {
     auto has = [&](const char* name) { return std::any_of(available.begin(), available.end(), [&](const auto& e) { return std::strcmp(e.extensionName, name) == 0; }); };
 
     std::vector<const char*> extensions, layers;
-    const char* validation = std::getenv("MACRO_VK_VALIDATION");
-    if (validation && validation[0] == '1') {
+    if (GetSwitches().vulkanValidation) {
         std::uint32_t layerCount = 0;
         m_api.vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
         std::vector<VkLayerProperties> layerProps(layerCount);
@@ -396,7 +396,7 @@ bool VulkanBackend::CreateInstance(std::string& error) {
         for (const auto& l : layerProps) {
             if (std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0) { layers.push_back("VK_LAYER_KHRONOS_validation"); }
         }
-        if (layers.empty()) { LogPrintf(LogLevel::Warning, "[vulkan] MACRO_VK_VALIDATION=1 but the validation layer is not installed\n"); }
+        if (layers.empty()) { LogPrintf(LogLevel::Warning, "[vulkan] dev.gfx.vulkanValidation is on but the validation layer is not installed\n"); }
         if (has(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) { extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME); }
     }
     // Surfaces: enabled whenever the loader has them, so a window can be attached at any time.
@@ -447,7 +447,8 @@ bool VulkanBackend::PickDevice(std::string& error) {
     m_api.vkEnumeratePhysicalDevices(m_instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
     m_api.vkEnumeratePhysicalDevices(m_instance, &count, devices.data());
-    const char* wanted = std::getenv("MACRO_VK_DEVICE");
+    const std::string wantedName = GetSwitches().vulkanDevice;
+    const char* wanted = wantedName.empty() ? nullptr : wantedName.c_str();
     // VR: the headset's runtime names the GPU it composites on; only that one will do.
     const auto& pick = GetVulkanDeviceRequest().pickPhysicalDevice;
     const VkPhysicalDevice required = pick ? reinterpret_cast<VkPhysicalDevice>(static_cast<std::uintptr_t>(pick(reinterpret_cast<std::uintptr_t>(m_instance)))) : VK_NULL_HANDLE;
@@ -500,10 +501,10 @@ bool VulkanBackend::PickDevice(std::string& error) {
             m_timestamps = queues[family].timestampValidBits > 0 && p.limits.timestampPeriod > 0.0f;
         }
     }
-    const char* debug = std::getenv("MACRO_RENDER_DEBUG");
+    const bool debug = GetSwitches().debug > 0;
     const bool onCpu = m_physical && m_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-    if (rejectedGpu || onCpu || (debug && std::atoi(debug) > 0)) {
-        LogPrintf(LogLevel::Warning, "[vulkan] devices (MACRO_VK_DEVICE=<part of a name> picks one):\n");
+    if (rejectedGpu || onCpu || debug) {
+        LogPrintf(LogLevel::Warning, "[vulkan] devices (--set dev.gfx.vulkanDevice=<part of a name> picks one):\n");
         for (const Seen& d : seen) { LogPrintf(LogLevel::Warning, "[vulkan]   %s\n", d.line.c_str()); }
         if (m_physical) { LogPrintf(LogLevel::Warning, "[vulkan] using %s\n", m_deviceName.c_str()); }
         if (onCpu) { // a GPU driver that fails to start never appears in the list at all (the loader drops it)
@@ -552,13 +553,11 @@ bool VulkanBackend::CreateDevice(std::string& error) {
         VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         m_api.vkGetPhysicalDeviceFeatures2(m_physical, &have);
         const VkPhysicalDeviceLimits& l = m_props.limits;
-        const char* off = std::getenv("MACRO_GFX_NATIVE_TEXTURES"); // "0": Exact everywhere (A/B comparisons)
         m_nativeSupported = have.features.shaderSampledImageArrayDynamicIndexing && l.maxPerStageDescriptorSampledImages >= kNativeTextureSlots &&
-                            l.maxDescriptorSetSampledImages >= kNativeTextureSlots && !(off && off[0] == '0');
+                            l.maxDescriptorSetSampledImages >= kNativeTextureSlots && GetSwitches().nativeTextures; // (off: Exact everywhere, A/B)
         features.features.shaderSampledImageArrayDynamicIndexing = m_nativeSupported ? VK_TRUE : VK_FALSE;
         features.features.fragmentStoresAndAtomics = have.features.fragmentStoresAndAtomics; // (per-pixel lists: GpuCapabilities::fragmentStores)
-        const char* noBc = std::getenv("MACRO_GFX_NO_BC7");
-        m_bc7 = m_nativeSupported && have.features.textureCompressionBC && !(noBc && noBc[0] == '1'); // (BC7 textures: native only)
+        m_bc7 = m_nativeSupported && have.features.textureCompressionBC && GetSwitches().bc7; // (BC7 textures: native only)
         features.features.textureCompressionBC = m_bc7 ? VK_TRUE : VK_FALSE;
         m_heapState.nativeTextures = m_nativeSupported;
     }
@@ -569,7 +568,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
     bool matrix = false;
     if (std::any_of(available.begin(), available.end(), [](const VkExtensionProperties& a) { return std::strcmp(a.extensionName, "VK_KHR_cooperative_matrix") == 0; }) &&
         m_api.vkGetInstanceProcAddr && m_props.apiVersion >= VK_API_VERSION_1_2) {
-        const char* off = std::getenv("MACRO_GFX_MATRIX_UNITS"); // "0": the portable form (A/B comparisons)
+        const bool off = GetSwitches().matrixUnits == 0; // (the portable form: A/B comparisons)
         const auto get = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
             m_api.vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
         VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -579,7 +578,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
         have.pNext = &have12;
         m_api.vkGetPhysicalDeviceFeatures2(m_physical, &have);
         std::uint32_t n = 0;
-        if (get && !(off && off[0] == '0') && have12.shaderFloat16 && have12.vulkanMemoryModel && haveCoop.cooperativeMatrix && get(m_physical, &n, nullptr) == VK_SUCCESS && n > 0) {
+        if (get && !off && have12.shaderFloat16 && have12.vulkanMemoryModel && haveCoop.cooperativeMatrix && get(m_physical, &n, nullptr) == VK_SUCCESS && n > 0) {
             std::vector<VkCooperativeMatrixPropertiesKHR> props(n, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
             get(m_physical, &n, props.data());
             for (const auto& p : props) {
@@ -603,9 +602,8 @@ bool VulkanBackend::CreateDevice(std::string& error) {
     VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
     {
         auto has = [&](const char* name) { return std::any_of(available.begin(), available.end(), [&](const VkExtensionProperties& a) { return std::strcmp(a.extensionName, name) == 0; }); };
-        const char* off = std::getenv("MACRO_GFX_RAY_QUERY"); // "0": the BVH walk in compute (A/B comparisons)
         if (has("VK_KHR_ray_query") && has("VK_KHR_acceleration_structure") && has("VK_KHR_deferred_host_operations") &&
-            m_props.apiVersion >= VK_API_VERSION_1_2 && !(off && off[0] == '0')) {
+            m_props.apiVersion >= VK_API_VERSION_1_2 && GetSwitches().rayQueryDevice) { // (off: the BVH walk in compute, A/B)
             VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
             VkPhysicalDeviceAccelerationStructureFeaturesKHR haveAccel{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
             VkPhysicalDeviceRayQueryFeaturesKHR haveRay{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
@@ -638,10 +636,9 @@ bool VulkanBackend::CreateDevice(std::string& error) {
     SetFragmentInterlock(m_interlock);
     VkPhysicalDeviceMemoryPriorityFeaturesEXT memoryPriority{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
     VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT};
-    { // GPU memory budget / priority / pageable (all optional; MACRO_GFX_MEMORY_EXT=0 leaves them off)
+    { // GPU memory budget / priority / pageable (all optional; Switches::memoryExtensions off leaves them off)
         auto has = [&](const char* name) { return std::any_of(available.begin(), available.end(), [&](const VkExtensionProperties& a) { return std::strcmp(a.extensionName, name) == 0; }); };
-        const char* off = std::getenv("MACRO_GFX_MEMORY_EXT");
-        const bool allowed = !(off && off[0] == '0') && m_api.vkGetInstanceProcAddr;
+        const bool allowed = GetSwitches().memoryExtensions && m_api.vkGetInstanceProcAddr;
         if (allowed && has("VK_EXT_memory_budget")) {
             m_getMemoryProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(m_api.vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceMemoryProperties2"));
             if (m_getMemoryProperties2) { extensions.push_back("VK_EXT_memory_budget"), m_memoryBudget = true; }
@@ -666,7 +663,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
             }
         }
     }
-    { const char* force = std::getenv("MACRO_GFX_MATRIX_UNITS"); SetCooperativeMatrixF16(matrix || (force && force[0] == 'f')); } // ("force": emit them anyway, to validate the SPIR-V)
+    SetCooperativeMatrixF16(matrix || GetSwitches().matrixUnits == 2); // (2: emit them anyway, to validate the SPIR-V)
     VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     info.pNext = &features;
     info.queueCreateInfoCount = 1;
@@ -1050,9 +1047,9 @@ const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan, st
     std::vector<Format> inputs;
     for (std::uint32_t in : s.inputs) { inputs.push_back(plan.buffers[in].format); }
     const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute, native); // microseconds: no stutter
-    if (const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV")) { // (debugging: spirv-val / spirv-dis the kernels)
+    if (const std::string& dir = GetSwitches().dumpSpirv; !dir.empty()) { // (debugging: spirv-val / spirv-dis the kernels)
         static int counter = 0;
-        const std::string path = std::string(dir) + "/kernel" + std::to_string(counter++) + ".spv";
+        const std::string path = dir + "/kernel" + std::to_string(counter++) + ".spv";
         if (std::FILE* file = macro::OpenFileUtf8(path, "wb")) { std::fwrite(spirv.words.data(), 4, spirv.words.size(), file), std::fclose(file); }
     }
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -1909,7 +1906,7 @@ bool VulkanBackend::LoadProgramCache(const ByteBuffer& bytes) {
 /// load, in one batch the driver may spread over its threads - instead of at their first use mid-frame (the
 /// 663-705 ms first-use hitches measured on xtx-win). MACRO_GFX_NO_WARMUP=1 skips it.
 void VulkanBackend::WarmUp(const ByteBuffer& bytes, std::size_t at) {
-    if (std::getenv("MACRO_GFX_NO_WARMUP")) { return; }
+    if (!GetSwitches().warmUp) { return; }
     auto u32 = [&](std::uint32_t& v) { if (at + 4 > bytes.size()) { return false; } std::memcpy(&v, bytes.data() + at, 4), at += 4; return true; };
     std::uint32_t count = 0;
     if (!u32(count)) { return; }
@@ -2232,7 +2229,7 @@ bool VulkanBackend::RecreateSwapchain() {
         m_api.vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &sem);
     }
     const char* modeName = presentMode == VK_PRESENT_MODE_FIFO_KHR ? "fifo (vsync)" : presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate";
-    if (const char* debug = std::getenv("MACRO_RENDER_DEBUG"); debug && std::atoi(debug) > 0) {
+    if (GetSwitches().debug > 0) {
         LogPrintf(LogLevel::Warning, "[vulkan] swapchain %ux%u, %u images, format %d, %s\n", extent.width, extent.height, count, int(chosen.format), modeName);
     }
     return true;

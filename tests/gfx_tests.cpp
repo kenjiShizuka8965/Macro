@@ -1,5 +1,7 @@
 // Tests for the gfx prototype: frame description, frame compiler, software backend, Slang generation.
 #include <bit>
+#include "TestArgs.hpp"
+#include "macro/gfx/Switches.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2890,7 +2892,7 @@ void TestRayQuerySpirv() {
     const Format none[] = {Format::RGBA32F, Format::RGBA32F};
     const KernelSpirv spv = EmitKernelSpirv(g, none, Format::RGBA32F, 2);
     CHECK(spv.words.size() > 100);
-    if (const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV")) {
+    if (const char* dir = macro::testing::TestArg("dump-spirv")) {
         std::ofstream out(std::string(dir) + "/rayquery_test.spv", std::ios::binary);
         out.write(reinterpret_cast<const char*>(spv.words.data()), std::streamsize(spv.words.size() * 4));
     }
@@ -2923,7 +2925,7 @@ void TestMatMulTileSpirv() {
     const KernelSpirv spv = EmitKernelSpirv(g, fmts, Format::RGBA32F, 1, true);
     SetCooperativeMatrixF16(false);
     CHECK(spv.words.size() > 100);
-    if (const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV")) {
+    if (const char* dir = macro::testing::TestArg("dump-spirv")) {
         std::ofstream out(std::string(dir) + "/matmultile_test.spv", std::ios::binary);
         out.write(reinterpret_cast<const char*>(spv.words.data()), std::streamsize(spv.words.size() * 4));
     }
@@ -4588,7 +4590,14 @@ void TestLogicScanFixes() {
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
+    macro::testing::InitTestArgs(argc, argv);
+    { // (gfx switches from the options: --dump-spirv=DIR, --vk-validation)
+        gfx::Switches w = gfx::GetSwitches();
+        if (const char* dir = macro::testing::TestArg("dump-spirv")) { w.dumpSpirv = dir; }
+        w.vulkanValidation = macro::testing::TestArg("vk-validation") != nullptr;
+        gfx::SetSwitches(w);
+    }
     // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
     // line buffering: unbuffered there)
 #if defined(_WIN32)
@@ -4597,7 +4606,7 @@ int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
 #endif
     // MACRO_GFX_TEST=Name[,Name...] runs only those tests (e.g. MACRO_GFX_TEST=TestBloom,TestKernelLibrary).
-    const char* only = std::getenv("MACRO_GFX_TEST");
+    const char* only = macro::testing::TestArg("only");
     const auto run = [&](const char* name, void (*fn)()) {
         if (only && *only) {
             const std::string list = std::string(",") + only + ",";
@@ -4657,9 +4666,7 @@ int main() {
     run("TestMeshPass", &TestMeshPass);
     run("TestSimplify", &TestSimplify);
     run("TestScissor", &TestScissor);
-#if !defined(_WIN32)
-    setenv("MACRO_METAL_FAST_MATH", "0", 1); // exact maths: compared with the software backend (MetalBackend.cpp)
-#endif
+    { gfx::Switches w = gfx::GetSwitches(); w.metalFastMath = false, gfx::SetSwitches(w); } // exact maths: compared with the software backend (MetalBackend.cpp)
     run("TestFusionEquivalence", &TestFusionEquivalence);
     run("TestBudgetAndGather", &TestBudgetAndGather);
     run("TestAliasing", &TestAliasing);

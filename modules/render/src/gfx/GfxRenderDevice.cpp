@@ -12,6 +12,7 @@
 // half size, colour, params). The OpenGL device expands instances on the GPU; doing that here needs vertex
 // programs in gfx (planned).
 #include "macro/core/Log.hpp"
+#include "macro/gfx/Switches.hpp"
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
@@ -286,11 +287,7 @@ public:
                 SetError("gfx: cannot present to the window: " + m_renderer->WindowError());
                 return false;
             }
-            if (const char* hdr = std::getenv("MACRO_HDR"); hdr && *hdr == '1') { // MACRO_HDR=1 [MACRO_HDR_PAPER_WHITE=200] [MACRO_HDR_PEAK=1000]
-                const char* white = std::getenv("MACRO_HDR_PAPER_WHITE");
-                const char* peak = std::getenv("MACRO_HDR_PEAK");
-                m_renderer->RequestHdr(true, white ? float(std::atof(white)) : 200.0f, peak ? float(std::atof(peak)) : 1000.0f);
-            }
+            if (m_hdr.on) { m_renderer->RequestHdr(true, m_hdr.paperWhite, m_hdr.peak); } // (display.hdr, set before Initialize)
         }
         return true;
     }
@@ -323,6 +320,7 @@ public:
     }
     GraphicsApi Api() const override { return m_api; }
     void SetHdrOutput(bool on, float paperWhiteNits, float peakNits) override {
+        m_hdr = {on, paperWhiteNits, peakNits}; // (before Initialize: asked for when the window is attached)
         if (m_renderer) { m_renderer->RequestHdr(on, paperWhiteNits, peakNits); }
     }
     float DisplayHeadroom() const override { return m_renderer ? m_renderer->Display().headroom : 1.0f; }
@@ -531,15 +529,15 @@ public:
     /// to frame (the plan cache keys on them too).
     static std::string StepName(const char* kind, std::uint32_t index) { return std::string(kind) + " " + std::to_string(index); }
 
-    /// MACRO_GPU_PROFILE=1: every ~2 s, the average cost per frame of every step (GPU time where the backend measures
+    /// dev.gfx.gpuProfile: every ~2 s, the average cost per frame of every step (GPU time where the backend measures
     /// it: "[gpu]" / backend names, CPU otherwise), most expensive first. The first piece of the frame-time tool.
+    struct Hdr { bool on = false; float paperWhite = 200.0f, peak = 1000.0f; } m_hdr;
     struct Profile {
-        bool enabled = [] { const char* e = std::getenv("MACRO_GPU_PROFILE"); return e && *e && *e != '0'; }();
         std::map<std::string, double> ms;
         std::uint32_t frames = 0;
         std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
         void Add(const gfx::FrameStats& stats) {
-            if (!enabled) { return; }
+            if (!gfx::GetSwitches().gpuProfile) { return; }
             for (const auto& s : stats.steps) { ms[s.name] += s.ms; }
             ++frames;
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();

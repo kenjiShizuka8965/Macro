@@ -33,7 +33,7 @@ struct LightmapBakeResult {
     std::uint32_t charts = 0, texels = 0;
     bool ok = false;
 };
-/// Bakes on the default gfx backend (the GPU where MACRO_RENDER_BACKEND picks one, else the CPU).
+/// Bakes on the default gfx backend (the GPU where gfx Switches::defaultBackend picks one - dev.gfx.defaultBackend, set from render.renderer - else the CPU).
 LightmapBakeResult BakeSceneLightmap(std::span<const LightmapBakeMesh> meshes, std::span<const Light3D> lights, const LightmapBakeSettings& settings = {},
                                      IJobSystem* jobs = nullptr);
 

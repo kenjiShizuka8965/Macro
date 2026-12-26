@@ -28,6 +28,7 @@ typedef struct MacroSimConfig {
     const char* game_module;    /* e.g. "turbo_racers" */
     uint64_t seed;
     float fixed_hz;             /* simulation rate, e.g. 60 */
+    int worker_threads;         /* physics worker threads; 0: single-threaded (training runs one sim per core) */
 } MacroSimConfig;
 
 MACRO_SIM_API MacroSim* macro_sim_create(const MacroSimConfig* config);

@@ -13,6 +13,10 @@
 
 namespace macro {
 
+/// dev.power.debug: log the raw power channels (macOS IOReport) for the first samples.
+void SetPowerSamplerDebug(bool on);
+bool PowerSamplerDebug();
+
 class PowerSampler {
 public:
     struct Platform; ///< macOS IOReport / NVML state (PowerSampler.cpp)

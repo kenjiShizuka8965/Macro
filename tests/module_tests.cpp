@@ -1,5 +1,6 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/steam/SteamModule.hpp"
+#include "TestArgs.hpp"
 #include "macro/core/online/IOnlineService.hpp"
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/HttpClient.hpp"
@@ -67,6 +68,8 @@
 #include "../runtime/src/ThreadCalibrator.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
 #include "../modules/render/src/gfx/GfxScene3D.hpp"
+#include "../modules/render/src/gfx/GfxSwitchSettings.hpp"
+#include "macro/gfx/Switches.hpp"
 #include "macro/physics3d/CharacterController3D.hpp"
 #include "macro/physics3d/Ragdoll.hpp"
 #include "macro/ui/Markup.hpp"
@@ -673,7 +676,7 @@ static void TestFontBake() {
     CHECK(!BakeFontAtlas(junk, font, rgba));
 
     // On-demand glyphs: Greek from the font itself (Noto Sans has it), then from a fallback (Archivo Black has no
-    // Greek; MACRO_FONT_FALLBACKS points at Noto Sans), and a character nobody has stays absent.
+    // Greek; the fallback list starts with Noto Sans), and a character nobody has stays absent.
     auto read = [](const std::filesystem::path& p) {
         std::ifstream f(p, std::ios::binary);
         const std::vector<char> raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -682,11 +685,7 @@ static void TestFontBake() {
         return b;
     };
     const std::filesystem::path noto = std::filesystem::path(__FILE__).parent_path().parent_path() / "assets" / "fonts" / "NotoSans-Regular.ttf";
-#if defined(_WIN32)
-    _putenv_s("MACRO_FONT_FALLBACKS", noto.string().c_str());
-#else
-    setenv("MACRO_FONT_FALLBACKS", noto.string().c_str(), 1);
-#endif
+    SetFontFallbackFiles({noto.string()});
     Font own;
     CHECK(BakeFont(read(noto), own, rgba) != nullptr);
     const Font::Glyph* alpha = own.Find(0x03B1);
@@ -983,11 +982,6 @@ static void TestCommandLine() {
         CHECK(ParseCommandLine(7, argv, c).action == CommandLineResult::Action::Run);
         CHECK(c.workerThreads == 3 && c.calibrateThreads && c.threadSettings.size() == 2);
         CHECK(c.threadSettings[0] == std::make_pair(std::string("software-render"), 2) && c.threadSettings[1].second == -1);
-#if defined(_WIN32)
-        _putenv_s("MACRO_SET", ""); // CI sets MACRO_SET (audio.master=5): it would add an override here
-#else
-        unsetenv("MACRO_SET");
-#endif
         const char* argv2[] = {"host", "--renderer", "gfx", "--set", "audio.music=50", "--fullscreen"};
         EngineConfig d;
         CHECK(ParseCommandLine(6, argv2, d).action == CommandLineResult::Action::Run && d.settingOverrides.size() == 3);
@@ -1762,7 +1756,7 @@ static void TestUiReftests() {
         std::sort(r.ops.begin(), r.ops.end());
         return r.ops;
     };
-    const bool update = std::getenv("MACRO_UPDATE_DUMPS") != nullptr;
+    const bool update = macro::testing::TestArg("update-dumps") != nullptr;
     int tests = 0, passed = 0;
     std::vector<fs::path> pages;
     for (const auto& e : fs::directory_iterator(dir)) {
@@ -2777,15 +2771,7 @@ static void TestPathTracerTextures() {
 // Sobol-Burley sampling against the plain hash: a box on a floor, sun + sky, 2 bounces. Against a 384-sample
 // reference, 16 Sobol samples have a lower error than 16 hash samples, and both agree on the mean (no bias).
 static void TestPathTracerSobol() {
-    auto setMode = [](const char* m) {
-#ifdef _WIN32
-        _putenv_s("MACRO_PATH_RANDOM", m);
-#else
-        setenv("MACRO_PATH_RANDOM", m, 1);
-#endif
-    };
-    auto render = [&](const char* mode, int samples) {
-        setMode(mode);
+    auto render = [&](bool sobol, int samples) {
         gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
         gfx3d::GfxScene3D scene;
         scene.CreateMesh(1, MakePlane({10, 10}));
@@ -2798,7 +2784,7 @@ static void TestPathTracerSobol() {
             v.view = Mat4::LookAt(v.cameraPosition, {0, 0.3f, 0}), v.projection = Mat4::Perspective(0.9f, 32.0f / 24.0f, 0.1f, 100.0f);
             v.lights.push_back(Light3D::Sun({1.0f, -0.6f, 0.4f}, Color::White(), 3.0f, true));
             v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
-            v.rayTracing.pathTrace = true, v.rayTracing.pathBounces = 2;
+            v.rayTracing.pathTrace = true, v.rayTracing.pathBounces = 2, v.rayTracing.pathSobol = sobol;
             Draw3D floor, box;
             floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color{0.7f, 0.7f, 0.7f, 1};
             box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0}), box.material.baseColor = Color{0.9f, 0.2f, 0.1f, 1};
@@ -2813,8 +2799,7 @@ static void TestPathTracerSobol() {
         }
         return px;
     };
-    const std::vector<float> reference = render("hash", 384), sobol = render("sobol", 16), hash = render("hash", 16);
-    setMode("");
+    const std::vector<float> reference = render(false, 384), sobol = render(true, 16), hash = render(false, 16);
     CHECK(reference.size() == 32u * 24 * 4 && sobol.size() == reference.size() && hash.size() == reference.size());
     if (reference.size() != 32u * 24 * 4 || sobol.size() != reference.size() || hash.size() != reference.size()) { return; }
     auto rmse = [&](const std::vector<float>& a) { double s = 0; for (std::size_t i = 0; i < a.size(); i += 4) { for (int c = 0; c < 3; ++c) { const double d = a[i + std::size_t(c)] - reference[i + std::size_t(c)]; s += d * d; } } return std::sqrt(s / double(a.size() / 4 * 3)); };
@@ -2828,15 +2813,7 @@ static void TestPathTracerSobol() {
 // and without the fix the flat facets shadow themselves near the terminator (dark steps). The direct-light feature
 // (noise-free) is compared with the raster over the sphere: the fix brings it close.
 static void TestPathTracerTerminator() {
-    auto setMode = [](const char* m) {
-#ifdef _WIN32
-        _putenv_s("MACRO_PATH_TERMINATOR", m);
-#else
-        setenv("MACRO_PATH_TERMINATOR", m, 1);
-#endif
-    };
-    auto render = [&](bool trace, const char* mode) {
-        setMode(mode);
+    auto render = [&](bool trace, bool fix) {
         gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
         gfx3d::GfxScene3D scene;
         scene.CreateMesh(1, MakeSphere(0.5f, 10, 6));
@@ -2847,7 +2824,7 @@ static void TestPathTracerTerminator() {
         v.ambientSky = v.ambientGround = Color::Black();
         v.lights.push_back(Light3D::Sun({-1, -0.15f, -0.3f}, Color::White(), 1.0f, false));
         v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
-        v.rayTracing.pathTrace = trace, v.rayTracing.pathBounces = 1, v.rayTracing.pathFeatures = trace;
+        v.rayTracing.pathTrace = trace, v.rayTracing.pathBounces = 1, v.rayTracing.pathFeatures = trace, v.rayTracing.pathTerminatorFix = fix;
         Draw3D ball;
         ball.mesh = MeshId{1}, ball.world = Mat4::Identity(), ball.material.baseColor = Color::White(), ball.material.roughness = 1;
         v.draws = {ball};
@@ -2860,8 +2837,7 @@ static void TestPathTracerTerminator() {
         const gfx::ImageData* d = r.Read(id);
         return d ? d->rgba : std::vector<float>{};
     };
-    const std::vector<float> raster = render(false, ""), fixed = render(true, ""), plain = render(true, "0");
-    setMode("");
+    const std::vector<float> raster = render(false, true), fixed = render(true, true), plain = render(true, false);
     CHECK(raster.size() == 48u * 48 * 4 && fixed.size() == raster.size() && plain.size() == raster.size());
     if (raster.size() != 48u * 48 * 4 || fixed.size() != raster.size() || plain.size() != raster.size()) { return; }
     auto error = [&](const std::vector<float>& a, int& dark) { // mean |difference| where the raster lights the sphere
@@ -2969,6 +2945,25 @@ static void TestNeuralRenderer() {
     std::printf("neural renderer: %zu samples, loss %.4f, trained in %.0f ms; unseen camera vs path traced: rmse direct only %.4f, neural %.4f (%.1fx); mean ref %.3f neural %.3f\n",
                 set.count, loss, ms, eDirect, eNeural, eDirect / std::max(eNeural, 1e-9), mRef, mNeural);
     CHECK(eNeural < 0.5 * eDirect && std::fabs(mNeural - mRef) < 0.08 * mRef);
+}
+
+// dev.gfx.* settings reach the gfx library's switches (the CVar list): a plan switch bumps the plan epoch (renderers
+// drop their compiled plans), a text one carries its string, and the defaults come back.
+static void TestGfxSwitchSettings() {
+    const gfx::Switches before = gfx::GetSwitches();
+    Settings s;
+    DefineGfxSwitchSettings(s);
+    const std::uint64_t epoch = gfx::PlanEpoch();
+    s.Override("dev.gfx.reorder", "off");
+    s.Override("dev.gfx.vulkanDevice", "Radeon");
+    s.Override("dev.gfx.debug", "2");
+    ApplyGfxSwitchSettings(s);
+    const gfx::Switches& w = gfx::GetSwitches();
+    std::printf("gfx switch settings: reorder %d, vulkanDevice '%s', debug %d, plan epoch %llu -> %llu, %zu dev.gfx settings\n", int(w.reorder), w.vulkanDevice.c_str(), w.debug,
+                (unsigned long long)epoch, (unsigned long long)gfx::PlanEpoch(), s.InCategory("Developer").size());
+    CHECK(!w.reorder && w.vulkanDevice == "Radeon" && w.debug == 2 && gfx::PlanEpoch() == epoch + 1 && s.InCategory("Developer").size() >= 20);
+    CHECK(s.Info("dev.gfx.bc7") && s.Info("dev.gfx.bc7")->apply == SettingApply::Restart && s.Info("dev.gfx.reorder")->apply == SettingApply::Live);
+    gfx::SetSwitches(before);
 }
 
 static void TestPathTracer() {
@@ -3438,7 +3433,7 @@ static void TestPostEffects(gfx::Backend backend = gfx::Backend::Software) {
             scene.EndFrame();
             if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
         }
-        if (const char* dump = std::getenv("MACRO_DUMP_POST"); dump && !px.empty() && backend == gfx::Backend::Software) {
+        if (const char* dump = macro::testing::TestArg("dump-post"); dump && !px.empty() && backend == gfx::Backend::Software) {
             if (std::FILE* o = std::fopen((std::string(dump) + "/post" + std::to_string(target) + ".ppm").c_str(), "wb")) {
                 std::fprintf(o, "P6 %d %d 255\n", W, H);
                 for (std::size_t i = 0; i + 3 < px.size(); i += 4) { for (int c = 0; c < 3; ++c) { std::fputc(int(std::clamp(std::pow(px[i + c], 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f), o); } }
@@ -4309,7 +4304,7 @@ static void TestNightSky(gfx::Backend backend = gfx::Backend::Software) {
         scene.EndFrame();
         std::vector<float> px;
         if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
-        if (const char* dump = std::getenv("MACRO_DUMP_ATMOSPHERE"); dump && !px.empty() && backend == gfx::Backend::Software) {
+        if (const char* dump = macro::testing::TestArg("dump-atmosphere"); dump && !px.empty() && backend == gfx::Backend::Software) {
             if (std::FILE* o = std::fopen((std::string(dump) + "/night" + std::to_string(target) + ".ppm").c_str(), "wb")) {
                 std::fprintf(o, "P6 %d %d 255\n", W, H);
                 for (std::size_t i = 0; i + 3 < px.size(); i += 4) { for (int c = 0; c < 3; ++c) { std::fputc(int(std::clamp(std::pow(px[i + c], 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f), o); } }
@@ -4368,7 +4363,7 @@ static void TestAtmosphere(gfx::Backend backend = gfx::Backend::Software) {
         scene.EndFrame();
         std::vector<float> px;
         if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
-        if (const char* dump = std::getenv("MACRO_DUMP_ATMOSPHERE"); dump && !px.empty()) {
+        if (const char* dump = macro::testing::TestArg("dump-atmosphere"); dump && !px.empty()) {
             const std::string name = std::string(dump) + "/sky" + std::to_string(target) + (backend == gfx::Backend::Software ? "s" : "v") + ".ppm";
             if (std::FILE* o = std::fopen(name.c_str(), "wb")) {
                 std::fprintf(o, "P6 %d %d 255\n", W, H);
@@ -7531,7 +7526,8 @@ void TestNetReplication() {
     CHECK(!mirror.ReadSnapshot(cut) && mirror.LastAppliedTick() < 1000);
 }
 
-int main() {
+int main(int argc, char** argv) {
+    macro::testing::InitTestArgs(argc, argv);
     // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
     // line buffering: unbuffered there)
 #if defined(_WIN32)
@@ -7539,8 +7535,8 @@ int main() {
 #else
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
 #endif
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "css-perf") { TestCssStylePerf(); return g_failures == 0 ? 0 : 1; } // (profiling)
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only).starts_with("unsupported:")) { // (lists what a page uses that the engine ignores)
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "css-perf") { TestCssStylePerf(); return g_failures == 0 ? 0 : 1; } // (profiling)
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only).starts_with("unsupported:")) { // (lists what a page uses that the engine ignores)
         std::ifstream f(std::string(only + 12), std::ios::binary);
         macro::ui::Document d;
         (void)macro::ui::LoadHtml(d, std::string(std::istreambuf_iterator<char>(f), {}));
@@ -7548,48 +7544,48 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "steam") { TestSteamModule(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "anim") { TestAnimatedImages(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); TestWebSocketTransport(); TestAcousticModemOverVoice(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); TestPathTracerSobol(); TestPathTracerTerminator(); TestNeuralRenderer(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "font") { TestFontBake(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "split") { TestSplitScreen2D(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "video") { TestVideoVuiColour(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); TestPathTracer(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "decals") { TestDecals(); TestDecals(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "physics3d") { TestPhysicsJoints2D(); TestPhysics3D(); TestRagdoll(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "spatial") { TestSpatialAudio(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "codecs") { TestMediaCodecs(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rollback") { TestRollbackSession(); TestNetModuleRollback(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); TestMtuProbing(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); TestPackCrypto(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "widgets") { TestWidgets(); TestCjkWrap(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "steam") { TestSteamModule(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "anim") { TestAnimatedImages(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "http") { TestHttpClient(); TestWebSocketTransport(); TestAcousticModemOverVoice(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); TestPathTracerSobol(); TestGfxSwitchSettings(); TestPathTracerTerminator(); TestNeuralRenderer(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "font") { TestFontBake(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "split") { TestSplitScreen2D(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "video") { TestVideoVuiColour(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); TestPathTracer(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "decals") { TestDecals(); TestDecals(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "physics3d") { TestPhysicsJoints2D(); TestPhysics3D(); TestRagdoll(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "spatial") { TestSpatialAudio(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "codecs") { TestMediaCodecs(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "rollback") { TestRollbackSession(); TestNetModuleRollback(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); TestMtuProbing(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); TestPackCrypto(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "widgets") { TestWidgets(); TestCjkWrap(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = macro::testing::TestArg("only"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();
     TestNetReplication();
     TestNetSession();
@@ -7658,6 +7654,7 @@ int main() {
     TestPathTracerLights();
     TestPathTracerTextures();
     TestPathTracerSobol();
+    TestGfxSwitchSettings();
     TestPathTracerTerminator();
     TestNeuralRenderer();
     TestLensEffects();

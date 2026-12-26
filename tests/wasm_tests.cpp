@@ -3,6 +3,7 @@
 // host calls). Run from the repository root. MACRO_WASM_TEST=<substring> runs only matching spec files (=api: only the API tests); -v prints
 // every failure.
 #include <cmath>
+#include "TestArgs.hpp"
 #include <cstdio>
 #include <limits>
 #include <cstdlib>
@@ -742,7 +743,7 @@ void TestModHeader() {
     ModApi api;
     AddCoreApi(api);
     const std::string header = api.CHeader();
-    if (std::getenv("MACRO_WRITE_MOD_HEADER")) { WriteText("sdk/mods/include/macro_mod.h", header); }
+    if (macro::testing::TestArg("write-mod-header")) { WriteText("sdk/mods/include/macro_mod.h", header); }
     // the shipped header must match the API (regenerate: MACRO_WRITE_MOD_HEADER=1 zig build wasm-test)
     CHECK(ReadText("sdk/mods/include/macro_mod.h") == header);
     CHECK(header.find("MACRO_IMPORT(\"log\") void macro_log(const char* text, int32_t length);") != std::string::npos);
@@ -1005,6 +1006,7 @@ void TestModManager() {
 } // namespace
 
 int main(int argc, char** argv) {
+    macro::testing::InitTestArgs(argc, argv);
     // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
     // line buffering: unbuffered there)
 #if defined(_WIN32)
@@ -1013,7 +1015,7 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
 #endif
     for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "-v") == 0) { g_verbose = true; } }
-    const char* filter = std::getenv("MACRO_WASM_TEST");
+    const char* filter = macro::testing::TestArg("only");
     const bool apiOnly = filter && std::strcmp(filter, "api") == 0; // MACRO_WASM_TEST=api: no spec files, just the API tests
     const auto pack = LoadPack("tests/data/wasm_spec_2.0.pack");
     if (pack.empty()) { std::printf("tests/data/wasm_spec_2.0.pack missing (run from the repository root)\n"); return 1; }
@@ -1038,7 +1040,7 @@ int main(int argc, char** argv) {
     g_failures += failed;
     if (!filter || apiOnly) {
         TestBudgets();
-        TestDifferential(std::getenv("MACRO_WASM_DIFF") ? std::atoi(std::getenv("MACRO_WASM_DIFF")) : 3000);
+        TestDifferential(macro::testing::TestArg("diff") ? std::atoi(macro::testing::TestArg("diff")) : 3000);
         TestHostCalls();
         TestDeterminism();
         TestModHeader();

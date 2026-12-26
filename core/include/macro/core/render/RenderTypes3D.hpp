@@ -196,6 +196,8 @@ struct RayTracingSettings {
     /// 2: direct light from every light (shadowed, the raster's falloff and BRDF) + emission, metallic; 3: world position, 1 (0: sky).
     /// Read them with GfxScene3D::PathFeature in the same frame. At most 16 lights are summed.
     bool pathFeatures = false;
+    bool pathSobol = true;          ///< path tracing: Sobol-Burley samples (false: a plain hash - comparisons)
+    bool pathTerminatorFix = true;  ///< path tracing: Hanika's shadow terminator offset on smooth low-poly surfaces
 };
 
 /// A projected decal (gfx renderer): a picture pressed onto whatever opaque surface lies inside a box - bullet

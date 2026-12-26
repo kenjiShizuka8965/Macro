@@ -191,7 +191,7 @@ backend. It follows this document's model in its simplest form:
 | Program cache | `Renderer::UseProgramCache(files)`: VkPipelineCache merged from / saved to `cache://gpu/vulkan-<vendor>-<device>.bin` (our header: magic, size, FNV-1a; the driver's header checked against vendor/device/UUID before use). Saved after 60 frames without new pipelines and at shutdown. |
 | Window | `Renderer::AttachWindow(NativeWindow, PresentMode)`: surface from plain OS handles (X11/Wayland/Win32; macOS needs a CAMetalLayer, not done), swapchain in an sRGB format, FIFO / mailbox / immediate. Present = copy heap image -> staging image (its own format) -> `vkCmdBlitImage` to the swapchain image: scales to fit with black bars, flips to top-down, encodes sRGB. Per-image "rendered" semaphores, per-slot "acquired" ones; OUT_OF_DATE/SUBOPTIMAL and `ResizeWindow` recreate the swapchain. With a window, `Presented()` stays empty (use Readback for screenshots). |
 | Profiling | Timestamp queries per kernel/raster step -> `FrameStats::steps` (lavapipe's values are not meaningful). |
-| Debugging | `MACRO_VK_VALIDATION=1` (Khronos validation layer; errors counted, tests require zero), `MACRO_VK_DEVICE=<name>`, `MACRO_RENDER_BACKEND=vulkan`. |
+| Debugging | `--set dev.gfx.vulkanValidation=on` (Khronos validation layer; errors counted, tests require zero; gfx_tests: `--vk-validation`), `--set dev.gfx.vulkanDevice=<name>`, `--renderer gfx`. All gfx knobs: `gfx/Switches.hpp`. |
 
 Verified: every gfx test passes on Vulkan; cross-backend test (`TestBackendsAgree`): kernels 1.2e-7, CRT 4.9e-4
 (half-float rounding), beam simulator 3e-8, rasters within edge / texel-boundary differences; the CRT demo at
@@ -208,7 +208,7 @@ packing, uniform slot order), so each GPU backend is only "turn the layout into 
 
 | Piece | How |
 |---|---|
-| Kernels | `WgslEmitter.cpp`: WGSL text from the fused graph (one `let` per live node; readable with MACRO_RENDER_DEBUG=2). Fixed shaders (raster, pack, heap copy, present) are WGSL strings in the same file. |
+| Kernels | `WgslEmitter.cpp`: WGSL text from the fused graph (one `let` per live node; readable with `--set dev.gfx.debug=2`). Fixed shaders (raster, pack, heap copy, present) are WGSL strings in the same file. |
 | Root offset | No push constants in WebGPU: a uniform `vec4<u32>` with a dynamic offset, one 256-byte entry per dispatch/draw, written once per frame. |
 | Crossing into JS | One `wgpu.frame(...)` call per frame: staged frame data + roots + a u32 command list (DISPATCH, FILL, RASTER, READ, PRESENT). Pipelines are created once (`wgpu.pipeline`). |
 | Copies | Heap -> heap copies are a compute shader (copyBufferToBuffer cannot copy a buffer onto itself). |

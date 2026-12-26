@@ -96,13 +96,14 @@ MACRO_SIMD_TARGET_AVX512 void GemmAvx512(int m, int n, int k, const float* a, in
 }
 #endif
 
+bool g_ownGemm = false;
+
 using GemmFn = void (*)(int, int, int, const float*, int, const float*, int, float*, int, bool, IJobSystem*);
 struct Choice { GemmFn fn; const char* name; bool accelerate; };
 const Choice& Chosen() {
     static const Choice choice = [] {
 #if defined(__APPLE__)
-        const char* own = std::getenv("MACRO_GEMM");
-        if (!(own && std::strcmp(own, "own") == 0)) { return Choice{nullptr, "accelerate", true}; }
+        if (!g_ownGemm) { return Choice{nullptr, "accelerate", true}; }
 #endif
 #if MACRO_SIMD_X86
         if (ChosenSimd() >= SimdLevel::Avx512) {
@@ -151,5 +152,7 @@ void Sgemm(int m, int n, int k, const float* a, int lda, const float* b, int ldb
 #endif
     ch.fn(m, n, k, a, lda, b, ldb, c, ldc, accumulate, jobs);
 }
+
+void SetSgemmOwnKernels(bool own) { g_ownGemm = own; }
 
 } // namespace macro

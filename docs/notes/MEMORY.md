@@ -140,7 +140,7 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 ## gfx prototype (5 Dec 02:30)
 - modules/gfx = new renderer prototype (layers 1-2 + software backend + Slang codegen). Builds everywhere; not used by hosts yet.
 - Run: `zig build test` (gfx_tests; set SLANGC=/home/claude/tools/slang/bin/slangc to compile generated Slang),
-  `zig build gfx-demo -- [frames] [outdir]` (CRT demo, prints plan; MACRO_RENDER_DEBUG=1/2).
+  `zig build gfx-demo -- [frames] [outdir]` (CRT demo, prints plan; gfx debug: Switches::debug / --set dev.gfx.debug=1|2).
 - Fusion semantics: producer inlined at q = ClampCoord(base + offset) -> exact even at borders. Budget = taps x cost.
 - Next ideas: Metal backend (dispatch generated Slang via slangc -target metal), per-node dirty skipping, autotune,
   peephole simplifications (constant folding in graphs, x*1, x+0), compile ops kernels at build time, raster via Slang.
@@ -192,8 +192,8 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
   VulkanBackend.cpp, VulkanUnavailable.cpp (wasm), RasterShaders.inl}, shaders/Raster.slang, vendor/vulkan (Khronos
   headers, Apache-2.0 OR MIT, C headers only). Renderer(jobs, options, Backend::{Default,Software,Vulkan}).
 - Testing here: apt mesa-vulkan-drivers (lavapipe), vulkan-validationlayers, spirv-tools are installed.
-  `MACRO_VK_VALIDATION=1 SPIRV_VAL=/usr/bin/spirv-val zig build test` runs TestBackendsAgree + spirv-val on all kernels.
-  `MACRO_RENDER_BACKEND=vulkan /tmp/rel_gfx/bin/gfx_crt_demo 30 /tmp/crt_vk` (images == software within 1/255).
+  `zig build gfx-test -- --vk-validation --dump-spirv=DIR` (then spirv-val the dumps) - NO env vars anymore (26 Dec).
+  `/tmp/rel_gfx/bin/gfx_crt_demo vulkan 30 /tmp/crt_vk` (images == software within 1/255).
 - Gotchas: Slang SV_VertexID needs DrawParameters -> use SV_VulkanVertexID; f16tof32 pulls Float16/Int16 -> decode
   halves by hand. lavapipe timestamps are meaningless. Python edits: never slice with two s.index() calls (an empty
   match pasted text between every character and destroyed VulkanBackend.cpp once).
@@ -213,7 +213,7 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 - User's Mac = base M5 MacBook Air, 60 Hz panel (not ProMotion). NSOpenGL swap interval is ignored there (120 fps with vsync).
 - Terminal test harness: python3 scratch/tty_harness.py BIN MODE KITTY(0|1) OUTPREFIX (pty fake terminal; saves _kitty.png/_text.png).
 - 5 Dec 22:00: Metal backend exists (untested). Check MSL here: MSL_CHECK=$PWD/tools/gfx/check_msl.sh zig build test. ObjC from C++: Send<R, Args...>(obj, "selector:", args) in MetalBackend.cpp.
-- Frame-time tool: --profile / Ctrl+Shift+P overlay, Ctrl+Shift+S -> logs://profile-*.json, viewer tools/profiler/viewer.html (window.loadRecording(name,json) for scripts; scratch/viewer_test.py drives it headless). MACRO_GPU_PROFILE=1 = per-step GPU on Metal (split command buffers).
+- Frame-time tool: --profile / Ctrl+Shift+P overlay, Ctrl+Shift+S -> logs://profile-*.json, viewer tools/profiler/viewer.html (window.loadRecording(name,json) for scripts; scratch/viewer_test.py drives it headless). --set dev.gfx.gpuProfile=on = per-step GPU on Metal (split command buffers).
 - Zig optimize flag is -Doptimize=fast (debug/safe/fast/small) - user corrected 23:48; never write ReleaseFast.
 - User 23:53: be token-efficient (short replies, minimal tool output).
 - User 6 Dec: minimise image reads (tokens): verify with logs, JSON, pixel statistics; look at images only as a last resort.
@@ -312,13 +312,13 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 - TurboRacers dev build now: zig build --fork=../MacroEngine (zon pins an engine commit tarball). Bump: zig fetch --save=macro_engine <archive url>.
 - NOTES BACKUP (user 21 Dec): run `python3 /home/claude/work/scrub_notes.py /tmp/staged.diff` after `git add -A; git diff --cached > /tmp/staged.diff` - it copies MEMORY/HISTORY/TODO/TESTING/PLAN.md into MacroEngine/docs/notes/ scrubbed (patterns read from the gitignored design doc) and prints PII hits in the staged diff (must be 0; rerun the add after the copy). Repo is PUBLIC.
 - STEAMWORKS SDK 1.65: /home/claude/work/sdk/sdk (outside git, never commit). Plan: MacroEngine/docs/research/online-steam-modding-plan.md.
-- gfx_tests filter: MACRO_GFX_TEST=TestA,TestB zig build gfx-test. Storage() keeps a span of its data until EndFrame (keep vectors alive). Sample(i,dx,dy) = integer texel at the OUTPUT pixel coordinate: use SampleUV for other-size images. Less() compares floats: compare int indices via ToFloat.
+- gfx_tests filter: zig build gfx-test -Doptimize=fast -- --only=TestA,TestB. Storage() keeps a span of its data until EndFrame (keep vectors alive). Sample(i,dx,dy) = integer texel at the OUTPUT pixel coordinate: use SampleUV for other-size images. Less() compares floats: compare int indices via ToFloat.
 
 - Zig cache can miss header struct-layout changes (SettingInfo, 23 Dec): odd crashes after editing a core struct ->
   rm -rf .zig-cache and rebuild (~8 min). TAS runs now use an in-memory config:// (Engine.cpp).
 - Screenshots: apps save to ~/Pictures/<App>/ (or user/screenshots with --portable); never move "newest file in
   ~/Pictures/*" - read the path from the "Screenshot ... saved to" log line.
-- (24 Dec, user) Long checks only at the end of a batch: targeted tests while working (MACRO_MODULE_TEST=..., MACRO_GFX_TEST=...);
+- (24 Dec, user) Long checks only at the end of a batch: targeted tests while working (zig build module-test -- --only=path / gfx-test -- --only=TestX);
   full module/gfx suites, Windows cross-build, render_validate (web tests when gfx/render code changed) once as the final check.
   Don't wipe .zig-cache unless a build misbehaves.
 - COMMITS: always /home/claude/work/safe_commit.sh "msg" (24 Dec 02:20 a single scrub pass let the real name + ID
@@ -331,3 +331,9 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 - 25 Dec again: adding fields to EngineConfig left module_tests / net objects with the OLD layout (garbage config -> failures and a SEGV) because only files that include Module.hpp DIRECTLY were touched. After any struct / vtable change in a core header: `find core runtime modules apps tests lib -name "*.cpp" -o -name "*.mm" | xargs touch` (full rebuild, ~6 min) and bump tools/ci/cache_epoch.txt.
 
 - wine tests: add LANG=C.UTF-8 to the clean env (env -i drops the locale; Unicode file names then fail in DirectoryMount tests).
+
+- (26 Dec, user) NO environment variables: engine/libs/apps read none. Dev knobs = settings (`--set KEY=VALUE`, category
+  "Developer": dev.gfx.* -> gfx::Switches (lib/gfx/include/macro/gfx/Switches.hpp), dev.cpu.simd/ownGemm, dev.power.debug,
+  dev.video.hardwareDecode; display.hdr*). Tests: `zig build X-test -- --only=NAME --dump-post=F` (tests/TestArgs.hpp).
+  CI: ci_runner adds `--set audio.master=5` to engine-app commands (APP_SETTINGS / --app-set). Settings kinds: Toggle,
+  Number, Choice, Text, Integer; hashed lookup.

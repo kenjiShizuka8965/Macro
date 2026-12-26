@@ -5,6 +5,7 @@
 // read-after-write, write-after-write and write-after-read on overlapping word ranges; storage buffers count whole,
 // written when the kernel has stores or atomics. MACRO_GFX_FULL_BARRIERS=1: always a barrier (A/B, debugging).
 #include <cstdint>
+#include "macro/gfx/Switches.hpp"
 #include <cstdlib>
 #include <vector>
 
@@ -17,7 +18,7 @@ struct WordRange { std::uint64_t from = 0, to = 0; };
 
 class BarrierTracker {
 public:
-    BarrierTracker() : m_full(std::getenv("MACRO_GFX_FULL_BARRIERS") != nullptr) {}
+    BarrierTracker() : m_full(GetSwitches().fullBarriers) {}
 
     /// The ranges `s` reads and writes (`slotOffset[slot]`: the slot's first word). Returns false for a step that is
     /// not a dispatch or an upload: the caller puts a full barrier before it (and after it, before the next step).

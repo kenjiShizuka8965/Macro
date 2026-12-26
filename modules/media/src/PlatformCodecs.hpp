@@ -12,6 +12,10 @@ namespace macro {
 std::unique_ptr<IMediaCodecs> CreatePlatformCodecs();
 /// Codec libraries the system may have (libwebp, libavif, libjxl, libopus), loaded with dlopen; null if none.
 std::unique_ptr<IMediaCodecs> CreateLibraryCodecs();
+/// Video streams opened later try the GPU's decoders first (NVDEC, Quick Sync, V4L2) unless this is off
+/// (dev.video.hardwareDecode).
+void SetVideoHardwareDecode(bool on);
+bool VideoHardwareDecode();
 /// Opus voice codec (vendor/opus; build option -Dopus): IMediaCodecs voice encoders / decoders only. (OpusCodec.cpp)
 std::unique_ptr<IMediaCodecs> CreateOpusCodecs();
 /// Music from a fully decoded file (decoders without a streaming path).

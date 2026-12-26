@@ -262,6 +262,7 @@ target_link_libraries(macro_runtime PUBLIC macro_core)
 
 add_library(macro_gfx STATIC
     lib/gfx/src/Frame.cpp
+    lib/gfx/src/Switches.cpp
     lib/gfx/src/Compiler.cpp
     lib/gfx/src/RangeAnalysis.cpp
     lib/gfx/src/MemoryCheck.cpp
@@ -524,6 +525,7 @@ add_library(macro_render STATIC
     modules/render/src/gfx/BakeAo.cpp
     modules/render/src/gfx/BakeLightmap.cpp
     modules/render/src/gfx/NeuralRenderer.cpp
+    modules/render/src/gfx/GfxSwitchSettings.cpp
     modules/render/src/gl/GLLoader.cpp
     modules/render/src/gl/GLRenderDevice.cpp
     modules/render/src/gl/GLScene3D.cpp

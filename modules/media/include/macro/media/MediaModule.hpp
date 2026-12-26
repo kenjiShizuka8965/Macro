@@ -5,6 +5,7 @@
 #include "macro/core/UiEmbeds.hpp"
 #include <memory>
 
+#include "macro/core/Events.hpp"
 #include "macro/core/Module.hpp"
 #include "macro/core/media/IMediaCodecs.hpp"
 
@@ -39,6 +40,7 @@ public:
 private:
     std::unique_ptr<IMediaCodecs> m_codecs;
     VideoEmbedFactory m_video;
+    SubscriptionId m_settingsSubscription; ///< (dev.video.hardwareDecode)
 };
 
 } // namespace macro

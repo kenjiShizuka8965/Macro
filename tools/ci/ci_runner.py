@@ -119,10 +119,28 @@ def with_build_jobs(cmd):
     return cmd
 
 
+# Settings every engine app the runner starts gets (--set KEY=VALUE): quiet audio - a TAS that opens a menu with music
+# must not blast whoever sits next to the machine. The runner's --app-set replaces the list.
+APP_SETTINGS = ["audio.master=5"]
+ENGINE_FLAGS = {"--tas", "--frames", "--page", "--bench", "--screenshot-at", "--renderer"}
+
+
+def with_app_settings(cmd):
+    """An engine app's command line (a zig-out/bin program given engine flags) with APP_SETTINGS added after it."""
+    cmd = list(cmd)
+    if not any(str(a) in ENGINE_FLAGS for a in cmd):
+        return cmd
+    for i, a in enumerate(cmd):
+        if "zig-out" in str(a) and Path(str(a)).parent.name == "bin":
+            extra = [x for kv in APP_SETTINGS for x in ("--set", kv)]
+            return cmd[:i + 1] + extra + cmd[i + 1:]
+    return cmd
+
+
 def run(cmd, cwd=None, timeout=None, env=None, check=False):
     """Runs a command (a list: no shell), returns (exit code, combined output, seconds, timed out)."""
     t0 = time.time()
-    cmd = with_build_jobs(cmd)
+    cmd = with_app_settings(with_build_jobs(cmd))
     try:
         if os.name == "nt": # (subprocess.run's timeout kills only the child, then waits for the pipe: a grandchild that
             # holds it - a browser's helper process - would hang the runner forever; end the whole tree instead)
@@ -712,8 +730,8 @@ def binary_sizes(repo):
 
 def validate_job(home, repo, logs, zig):
     """Shader and API validation with the tools this machine has (looked up on PATH; their absence is reported):
-    spirv-val over every SPIR-V module the Vulkan backend creates during the gfx tests (MACRO_GFX_DUMP_SPIRV), and
-    the Vulkan validation layer over the same tests (MACRO_VK_VALIDATION=1; errors are VUID lines)."""
+    spirv-val over every SPIR-V module the Vulkan backend creates during the gfx tests (gfx_tests --dump-spirv=DIR), and
+    the Vulkan validation layer over the same tests (--vk-validation; errors are VUID lines)."""
     t0, lines, failures = time.time(), [], []
     tools = {}
     for tool in ("spirv-val", "spirv-dis", "spirv-opt", "glslangValidator", "naga", "tint", "dxc", "vulkaninfo"):
@@ -727,8 +745,7 @@ def validate_job(home, repo, logs, zig):
         dump = logs / "spirv"
         shutil.rmtree(dump, ignore_errors=True)
         dump.mkdir(parents=True)
-        code, out, secs, _ = run([zig, "build", "gfx-test", "-Doptimize=fast"], cwd=repo, timeout=3600,
-                                 env=dict(os.environ, MACRO_GFX_DUMP_SPIRV=str(dump), MACRO_VK_VALIDATION="1"))
+        code, out, secs, _ = run([zig, "build", "gfx-test", "-Doptimize=fast", "--", f"--dump-spirv={dump}", "--vk-validation"], cwd=repo, timeout=3600)
         (logs / "validate-gfx.log").write_text(out, encoding="utf-8")
         modules = sorted(dump.glob("*.spv"))
         vuids = [l.strip() for l in out.splitlines() if "VUID" in l or "Validation Error" in l]
@@ -1868,6 +1885,7 @@ def main():
     ap.add_argument("--no-push", action="store_true", help="commit results locally only")
     ap.add_argument("--no-self-update", action="store_true", help="keep running this file (testing changes to the runner)")
     ap.add_argument("--no-sudo", action="store_true", help="never ask for sudo (Linux perf counters / RAPL stay as they are)")
+    ap.add_argument("--app-set", help="settings every engine app gets, KEY=VALUE;KEY=VALUE (default: audio.master=5)")
     args = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", args.machine):
         sys.exit("--machine: letters, digits, . _ - only")
@@ -1885,9 +1903,8 @@ def main():
             pass # stale lock
     lock.write_text(str(os.getpid()))
     os.environ["MACRO_CI_LOCK"] = str(lock)
-    # Every program the runner starts plays quietly (a TAS that opens a menu with music must not blast whoever sits
-    # next to the machine): MACRO_SET applies settings like --set (tools: runtime/src/CommandLine.cpp).
-    os.environ["MACRO_SET"] = os.environ.get("MACRO_CI_SET", "audio.master=5")
+    if args.app_set is not None: # (engine apps get these as --set: see APP_SETTINGS)
+        APP_SETTINGS[:] = [kv for kv in args.app_set.split(";") if kv]
     signal.signal(signal.SIGINT, lambda *_: (lock.unlink(missing_ok=True), sys.exit(130)))
     ensure_perf_access(not args.no_sudo)
 

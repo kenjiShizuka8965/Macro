@@ -1,5 +1,6 @@
 // Random + mutated inputs through the engine's own text parsers, with libc++ hardening (bounds checks).
 #include <cstdio>
+#include "TestArgs.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <random>
@@ -39,6 +40,7 @@
 #include "../tests/data/mp4_sample.inc"
 using namespace macro;
 int main(int argc, char** argv) {
+    macro::testing::InitTestArgs(argc, argv);
     // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
     // line buffering: unbuffered there)
 #if defined(_WIN32)
@@ -46,9 +48,9 @@ int main(int argc, char** argv) {
 #else
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
 #endif
-    // Short run (MACRO_FUZZ_SHORT=1, set by `zig build test`): a few seconds per family on the same fixed seeds, so
+    // Short run (--short, given by `zig build test` / fuzz-short): a few seconds per family on the same fixed seeds, so
     // a crash in a parser shows up in every test run. Full depth stays `zig build fuzz`.
-    const bool shortRun = (argc > 1 && std::strcmp(argv[1], "--short") == 0) || std::getenv("MACRO_FUZZ_SHORT") != nullptr;
+    const bool shortRun = macro::testing::TestArg("short") != nullptr;
     const int textRounds = shortRun ? 3000 : 300000;
     const int binaryRounds = shortRun ? 600 : 60000;
     const int netSessions = shortRun ? 1 : 40;
@@ -355,10 +357,10 @@ int main(int argc, char** argv) {
             }
             wasm::CompileOptions o;
             o.fuel = true, o.jit = (r & 1) != 0, o.canonicalNaN = (r & 2) != 0;
-            if (const char* save = std::getenv("MACRO_FUZZ_SAVE_WASM")) { // (the input being tried, to reproduce a crash: name.wasm + its options)
+            if (const char* save = macro::testing::TestArg("save-wasm")) { // (the input being tried, to reproduce a crash: name.wasm + its options)
                 if (std::FILE* f = std::fopen(save, "wb")) { std::fwrite(m.data(), 1, m.size(), f), std::fprintf(f, "%c%c", char(o.jit), char(o.canonicalNaN)), std::fclose(f); }
             }
-            const bool trace = std::getenv("MACRO_FUZZ_SAVE_WASM") != nullptr;
+            const bool trace = macro::testing::TestArg("save-wasm") != nullptr;
             if (trace) { std::fprintf(stderr, "wasm round %d: decode\n", r); }
             auto mod = wasm::Decode(std::span(reinterpret_cast<const std::uint8_t*>(m.data()), m.size()), o);
             if (!mod) { continue; }

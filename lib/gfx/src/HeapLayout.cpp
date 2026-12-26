@@ -1,5 +1,6 @@
 // The GPU heap layout shared by the GPU backends (see HeapLayout.hpp).
 #include "macro/core/Log.hpp"
+#include "macro/gfx/Switches.hpp"
 #include "HeapLayout.hpp"
 #include <algorithm>
 #include <cmath>
@@ -513,7 +514,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
         h.staged[h.stepData[i]] = h.frameBase + h.stepData[i] + (program ? h.staged[h.stepData[i]] : 8u);
     }
     h.heapBytes = std::uint64_t(h.frameBase + h.staged.size()) * 4;
-    if (std::getenv("MACRO_HEAP_DEBUG")) { // dev: what fills the GPU heap (persistent textures / meshes, frame images, staged data)
+    if (GetSwitches().heapDebug) { // dev: what fills the GPU heap (persistent textures / meshes, frame images, staged data)
         std::size_t meshWords = 0; for (auto& [k, m] : state.meshes) { meshWords += m.words; }
         LogPrintf(LogLevel::Info, "[heap] persistent %.1f MB (textures %zu, kept meshes %zu = %.1f MB), frame images %.1f MB, staged %.1f MB, total %.1f MB\n",
             state.persistentEnd * 4 / 1e6, state.textures.size(), state.meshes.size(), meshWords * 4 / 1e6, (h.frameBase - state.persistentEnd) * 4 / 1e6, h.staged.size() * 4 / 1e6, h.heapBytes / 1e6);

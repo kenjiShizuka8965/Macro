@@ -2639,3 +2639,19 @@
 - TestNeuralRenderer: room (floor, red/green walls, box, sun), trained on 2 cameras (96 spp), tested on an unseen third:
   rmse 0.0344 neural vs 0.0765 direct-only (2.2x), mean 0.305 vs ref 0.302; 3141 samples, 2500 steps in 3.3 s CPU.
 - Pitfall: the shown image clips at 1.0 (features don't) - a bright sun made the "reference" darker than direct light.
+
+## 2026-12-26 15:26 — no environment variables: settings everywhere (CVar list), Text/Integer settings
+- gfx: lib/gfx/include/macro/gfx/Switches.hpp - every gfx knob in one documented struct (live / plan / device groups),
+  GetSwitches / SetSwitches / PlanEpoch (a plan switch drops renderers' compiled plans). All 30 gfx getenv reads gone.
+- Engine: dev.gfx.* settings (category Developer; device ones marked Restart) pushed into gfx live
+  (render/src/gfx/GfxSwitchSettings.cpp); display.hdr / hdr_paper_white / hdr_peak settings (live via SetHdrOutput);
+  dev.cpu.simd (SetSimdCeiling), dev.cpu.ownGemm (SetSgemmOwnKernels), dev.power.debug, dev.video.hardwareDecode;
+  SetFontFallbackFiles API; macro_sim worker_threads field; MACRO_EAGER_CODECS, MACRO_NO_BC7_TEXTURES, MACRO_DEBUG and
+  MACRO_SET removed; path tracer: RayTracingSettings::pathSobol / pathTerminatorFix (in the accumulation hash).
+- Settings: Text kind (GetText/SetText, saved/loaded/overridden), Integer kind (whole steps), GetInt/GetFloat, hashed
+  key index (Get was a linear string search, called per frame).
+- Tests: options instead of env (tests/TestArgs.hpp): `zig build module-test -- --only=path`, gfx-test --only /
+  --dump-spirv / --vk-validation, wasm --only / --diff, fuzz --short. build.zig: addPassthruArgs (zig 0.17 has no b.args).
+- CI: ci_runner adds `--set audio.master=5` to engine-app commands (APP_SETTINGS, --app-set); validate job passes
+  gfx-test options; sanitize passes --diff=1000.
+- Tests: TestSettingKinds (core), TestGfxSwitchSettings (module). All suites, lint, fuzz-short, web build pass.

@@ -1,6 +1,7 @@
 #include "macro/media/MediaModule.hpp"
 
 #include "macro/core/Services.hpp"
+#include "macro/core/Settings.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -531,6 +532,16 @@ std::unique_ptr<IMediaCodecs> CreateDefaultMediaCodecs() {
 
 bool MediaModule::Initialize(EngineContext& ctx) {
     ctx.services->Provide<IMediaCodecs>(m_codecs.get(), ctx.owner);
+    if (ctx.settings) {
+        ctx.settings->Define({.key = "dev.video.hardwareDecode", .label = "Hardware video decoding", .category = "Developer",
+                              .help = "Try the GPU's decoders first (NVDEC, Quick Sync, V4L2); off: software only", .kind = SettingKind::Toggle, .defaultValue = 1});
+        SetVideoHardwareDecode(ctx.settings->GetBool("dev.video.hardwareDecode")); // (read when a stream opens: later changes apply to new videos)
+        if (ctx.events) {
+            m_settingsSubscription = ctx.events->Subscribe<SettingChangedEvent>([settings = ctx.settings](const SettingChangedEvent& e) {
+                if (e.key == "dev.video.hardwareDecode") { SetVideoHardwareDecode(settings->GetBool(e.key)); }
+            });
+        }
+    }
     if (ctx.embeds) { // <video> in UI documents
         m_video.m_codecs = m_codecs.get(), m_video.m_files = ctx.files, m_video.m_services = ctx.services, m_video.m_embeds = ctx.embeds, m_video.m_jobs = ctx.jobs;
         ctx.embeds->Register("video", &m_video, ctx.owner);
@@ -538,6 +549,9 @@ bool MediaModule::Initialize(EngineContext& ctx) {
     return true;
 }
 
-void MediaModule::Shutdown(EngineContext& ctx) { ctx.services->Revoke<IMediaCodecs>(); }
+void MediaModule::Shutdown(EngineContext& ctx) {
+    ctx.services->Revoke<IMediaCodecs>();
+    if (ctx.events && m_settingsSubscription.IsValid()) { ctx.events->Unsubscribe(m_settingsSubscription), m_settingsSubscription = {}; }
+}
 
 } // namespace macro

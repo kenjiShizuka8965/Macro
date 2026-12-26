@@ -9,13 +9,14 @@
 //   float v = ctx.settings->Get("audio.music");
 //
 // Values are numbers: toggles are 0/1, choices are the index into `choices` (saved by name, so reordering choices
-// keeps saved files valid). Saved in config://settings.txt ("key = value", only values that differ from the
+// keeps saved files valid); Text settings hold a string instead (GetText / SetText; Get gives 0). Saved in config://settings.txt ("key = value", only values that differ from the
 // default). A value given on the command line (--renderer vulkan) wins for that run and is not saved.
 // Restart settings take effect on the next start; RestartPending() tells a menu to say so.
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 #include "macro/core/NonCopyable.hpp"
 
@@ -23,7 +24,10 @@ namespace macro {
 
 class EventBus;
 
-enum class SettingKind : std::uint8_t { Toggle, Number, Choice };
+/// Toggle: bool (0 / 1). Number: a real number in min..max, snapped to step. Choice: an index into `choices` (saved by
+/// name). Text: a string (GetText). Integer: a whole number in min..max (negative allowed; min 0 for counts), snapped
+/// to step (1 if not given).
+enum class SettingKind : std::uint8_t { Toggle, Number, Choice, Text, Integer };
 enum class SettingApply : std::uint8_t { Live, Restart };
 
 struct SettingInfo {
@@ -40,6 +44,7 @@ struct SettingInfo {
     /// even steps are wrong - a frame-rate cap goes 0 (off) -> 30 -> 60 -> ..., not 0 -> 1 fps.
     std::vector<double> stops;
     std::string zeroText; ///< Number: shown instead of "0 unit" when 0 means something else ("Unlimited", "Auto")
+    std::string defaultText; ///< Text: the default (a name, a folder; GetText / SetText)
 };
 
 /// Published when a setting's effective value changes (Set, or a definition picking up a saved value).
@@ -61,8 +66,13 @@ public:
     /// Effective value (the default of an unknown key is 0).
     double Get(std::string_view key) const noexcept;
     bool GetBool(std::string_view key) const noexcept { return Get(key) != 0.0; }
+    std::int64_t GetInt(std::string_view key) const noexcept;  ///< rounded (Integer / Choice / Toggle; Number rounds)
+    float GetFloat(std::string_view key) const noexcept { return float(Get(key)); }
     /// Choice settings: the chosen name ("" when not a choice).
     std::string_view GetChoice(std::string_view key) const noexcept;
+    /// Text settings: the value (empty for other kinds / unknown keys); SetText as Set.
+    const std::string& GetText(std::string_view key) const noexcept;
+    bool SetText(std::string_view key, std::string_view text);
     /// User change: clamped to the range, snapped to the step, saved, event published. False for unknown keys.
     bool Set(std::string_view key, double value);
     /// Choice by name (case-insensitive).
@@ -101,6 +111,8 @@ private:
         double startValue = 0;         ///< at definition (Restart settings)
         bool overridden = false;
         std::string missingChoice;     ///< Choice: the user's saved choice while it is not among the choices
+        std::string text, startText;   ///< Text: effective, at definition
+        std::optional<std::string> savedText;
     };
     struct Pending {
         std::string key, text;
@@ -113,6 +125,8 @@ private:
 
     EventBus* m_events = nullptr;
     std::vector<Entry> m_entries;
+    struct KeyHash { using is_transparent = void; std::size_t operator()(std::string_view k) const noexcept { return std::hash<std::string_view>{}(k); } };
+    std::unordered_map<std::string, std::size_t, KeyHash, std::equal_to<>> m_index; ///< key -> m_entries index (Get is called per frame)
     std::vector<Pending> m_loaded;    ///< saved values for keys not defined yet
     std::vector<Pending> m_overrides; ///< command-line values for keys not defined yet
     bool m_dirty = false;

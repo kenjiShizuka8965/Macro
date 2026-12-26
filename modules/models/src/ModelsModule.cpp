@@ -223,7 +223,7 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
     // KTX2 / Basis textures go to the GPU as BC7 where the device samples it (a quarter of RGBA8's memory and
     // bandwidth, mips included); everything else is decoded to RGBA8.
     std::vector<std::vector<std::uint32_t>> bc7(model.images.size());
-    const bool wantBc7 = renderer.SupportsBC7() && !std::getenv("MACRO_NO_BC7_TEXTURES");
+    const bool wantBc7 = renderer.SupportsBC7(); // (dev.gfx.bc7 off: the device reports none, so RGBA8)
     auto decode = [&](int i) -> bool {
         if (i < 0) { return false; }
         const std::size_t k = std::size_t(i);

@@ -23,7 +23,7 @@ struct AoBakeSettings {
     float strength = 1.0f; ///< 0..1: how much of the occlusion goes into the colour
 };
 /// Multiplies each receiving vertex's colour (rgb) by its baked AO. Runs on the default gfx backend (the GPU where
-/// MACRO_RENDER_BACKEND picks one, else the CPU). Returns the number of vertices baked.
+/// gfx Switches::defaultBackend picks one, else the CPU). Returns the number of vertices baked.
 std::size_t BakeVertexAo(std::span<const AoBakeMesh> meshes, const AoBakeSettings& settings = {}, IJobSystem* jobs = nullptr);
 
 } // namespace macro

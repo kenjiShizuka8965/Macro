@@ -2940,7 +2940,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         }
         const int lightCount = int(pathLights.size() / 16);
         if (pathLights.empty()) { pathLights.assign(16, 0); }
-        std::uint64_t h = m_rt.version * 0x9E3779B97F4A7C15ull ^ (std::uint64_t(W) << 32 | H) ^ std::uint64_t(rts.pathBounces) << 56;
+        std::uint64_t h = m_rt.version * 0x9E3779B97F4A7C15ull ^ (std::uint64_t(W) << 32 | H) ^ std::uint64_t(rts.pathBounces) << 56 ^
+                        (rts.pathSobol ? 0u : 0x51u) ^ (rts.pathTerminatorFix ? 0u : 0xA200u); // (either changed: start again)
         auto mixF = [&](float v) { h = (h ^ std::bit_cast<std::uint32_t>(v)) * 0x100000001B3ull; };
         for (int c = 0; c < 4; ++c) { for (int r = 0; r < 4; ++r) { mixF(viewProj.m[c][r]); } }
         for (std::uint32_t v : pathLights) { h = (h ^ v) * 0x100000001B3ull; }
@@ -2959,10 +2960,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         std::vector<Image> inputs{history}; // (then the base colour textures the BVH's triangles name)
         for (const TextureId id : m_rt.textures) { inputs.push_back(texture(id)); }
         const int texCount = int(m_rt.textures.size());
-        const char* randomMode = std::getenv("MACRO_PATH_RANDOM");
-        const bool sobol = !(randomMode && std::string_view(randomMode) == "hash");
-        const char* terminatorMode = std::getenv("MACRO_PATH_TERMINATOR"); // (0: no shadow terminator fix - comparisons)
-        const bool terminator = !(terminatorMode && std::string_view(terminatorMode) == "0");
+        const bool sobol = rts.pathSobol, terminator = rts.pathTerminatorFix;
         const std::string tagRt = std::to_string(view.target.value);
         const gfx::StorageBuffer rtBufs[] = {rtBuffers.nodes, rtBuffers.triangles, rtInfo,
                                              f.Storage("3D rt emissive " + tagRt, std::uint32_t(m_rt.emissive.size()), m_rt.emissive, m_rt.version),
@@ -2980,7 +2978,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             // random numbers: an integer hash of (pixel, frame, dimension)
             const Expr seed = IAdd(IMul(ToInt(px.x()), Bits(1973u)), IAdd(IMul(ToInt(px.y()), Bits(9277u)), IMul(ToInt(u[9].x()), Bits(26699u))));
             // Sobol-Burley 4-D sets (0: the pixel jitter; 1 + b: bounce b's direction, lobe and light), the pixel's
-            // own scramble; MACRO_PATH_RANDOM=hash: the plain hash everywhere (comparisons)
+            // own scramble; RayTracingSettings::pathSobol false: the plain hash everywhere (comparisons)
             const Expr pixelSeed = IXor(IMul(ToInt(px.x()), Bits(0x8da6b343u)), IMul(ToInt(px.y()), Bits(0xd8163841u)));
             std::vector<std::array<Expr, 4>> sets;
             auto sob = [&](std::size_t set, std::size_t dim) {

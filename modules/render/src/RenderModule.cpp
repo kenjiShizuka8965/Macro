@@ -1,4 +1,7 @@
 #include "macro/render/RenderModule.hpp"
+#include "gfx/GfxSwitchSettings.hpp"
+#include "macro/core/Events.hpp"
+#include "macro/gfx/Switches.hpp"
 #include "macro/core/media/SpriteSheet.hpp"
 #include "macro/core/Tilemap.hpp"
 #include "macro/core/Utf8Path.hpp" // OpenFileUtf8 (--screenshot-at)
@@ -146,6 +149,11 @@ Transform2D Interpolate(const WorldTransform& wt, float alpha) { return wt.Inter
 
 } // namespace
 
+void RenderModule::ApplyHdr() {
+    if (!m_device || !m_settings) { return; }
+    m_device->SetHdrOutput(m_settings->GetBool("display.hdr"), float(m_settings->Get("display.hdr_paper_white")), float(m_settings->Get("display.hdr_peak")));
+}
+
 bool RenderModule::Initialize(EngineContext& ctx) {
     m_settings = ctx.settings;
     if (ctx.settings) {
@@ -170,6 +178,20 @@ bool RenderModule::Initialize(EngineContext& ctx) {
                               .help = "How strong the adjustment is (lower for milder colour weakness)", .kind = SettingKind::Number, .defaultValue = 100, .min = 0, .max = 100, .step = 10, .unit = "%"});
         ctx.settings->Define({.key = "access.color_vision_simulate", .label = "Simulate instead of correct", .category = "Accessibility",
                               .help = "For designers: show how the game looks to someone with this colour vision", .kind = SettingKind::Toggle, .defaultValue = 0});
+        ctx.settings->Define({.key = "display.hdr", .label = "HDR output", .category = "Display", .help = "Brighter highlights on an HDR display (SDR elsewhere)",
+                              .kind = SettingKind::Toggle, .defaultValue = 0});
+        ctx.settings->Define({.key = "display.hdr_paper_white", .label = "HDR paper white", .category = "Display", .help = "How bright white text and UI are on an HDR display",
+                              .kind = SettingKind::Number, .defaultValue = 200, .min = 80, .max = 500, .step = 10, .unit = "nits"});
+        ctx.settings->Define({.key = "display.hdr_peak", .label = "HDR peak brightness", .category = "Display", .help = "Your display's peak brightness (its HDR spec)",
+                              .kind = SettingKind::Number, .defaultValue = 1000, .min = 400, .max = 10000, .step = 50, .unit = "nits"});
+        DefineGfxSwitchSettings(*ctx.settings);
+        ApplyGfxSwitchSettings(*ctx.settings);
+        if (ctx.events) {
+            m_settingsSubscription = ctx.events->Subscribe<SettingChangedEvent>([this, settings = ctx.settings](const SettingChangedEvent& e) {
+                if (e.key.starts_with("dev.gfx.")) { ApplyGfxSwitchSettings(*settings); }
+                if (e.key.starts_with("display.hdr") && m_device) { ApplyHdr(); }
+            });
+        }
     }
     if (const IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>()) { // colour emoji are PNGs: decode them with the media module
         SetFontImageDecoder([codecs](std::span<const std::uint8_t> png, int& w, int& h, std::vector<std::uint8_t>& rgba) {
@@ -197,6 +219,12 @@ bool RenderModule::Initialize(EngineContext& ctx) {
     };
     static NoContext s_noContext;
     // The software rasteriser is the one heavy parallel user here: its own thread budget (calibrated during play).
+    { // Backend::Default in gfx (bakes, tools inside the engine): the same API as the window's renderer
+        gfx::Switches w = gfx::GetSwitches();
+        w.defaultBackend = api == GraphicsApi::Vulkan ? "vulkan" : api == GraphicsApi::Metal ? "metal" : "";
+        gfx::SetSwitches(w);
+    }
+    ApplyHdr();
     m_device->SetFiles(ctx.files);
     m_device->SetJobSystem(api == GraphicsApi::Software && ctx.threads ? &ctx.threads->Get("software-render").Jobs() : ctx.jobs);
     if (!m_device->Initialize(m_context ? *m_context : s_noContext)) {
@@ -749,6 +777,7 @@ void RenderModule::RecordWorld(EngineContext& ctx, World& world, const FrameTime
 }
 
 void RenderModule::Shutdown(EngineContext& ctx) {
+    if (ctx.events && m_settingsSubscription.IsValid()) { ctx.events->Unsubscribe(m_settingsSubscription), m_settingsSubscription = {}; }
     SetFontImageDecoder({}); // (it holds the media module's codecs)
 #if MACRO_HAS_STD_THREADS
     if (m_shotThread.joinable()) { m_shotThread.join(); } // a screenshot still encoding: finish it (not written)

@@ -30,11 +30,11 @@ std::string Number(double v) {
 } // namespace
 
 Settings::Entry* Settings::Find(std::string_view key) noexcept {
-    for (Entry& e : m_entries) {
-        if (e.info.key == key) { return &e; }
-    }
-    return nullptr;
+    const auto it = m_index.find(key);
+    return it == m_index.end() ? nullptr : &m_entries[it->second];
 }
+
+std::int64_t Settings::GetInt(std::string_view key) const noexcept { return std::int64_t(std::llround(Get(key))); }
 
 const Settings::Entry* Settings::Find(std::string_view key) const noexcept { return const_cast<Settings*>(this)->Find(key); }
 
@@ -45,6 +45,13 @@ double Settings::Normalise(const SettingInfo& info, double value) const noexcept
         case SettingKind::Choice: {
             if (info.choices.empty()) { return 0.0; }
             return std::clamp(std::round(value), 0.0, double(info.choices.size() - 1));
+        }
+        case SettingKind::Text: return 0.0;
+        case SettingKind::Integer: {
+            const double step = info.step >= 1 ? std::round(info.step) : 1.0;
+            const double lo = std::ceil(info.min), hi = std::floor(info.max);
+            value = std::clamp(value, lo, hi);
+            return std::clamp(lo + std::round((value - lo) / step) * step, lo, hi);
         }
         case SettingKind::Number: {
             value = std::clamp(value, info.min, info.max);
@@ -57,6 +64,7 @@ double Settings::Normalise(const SettingInfo& info, double value) const noexcept
 
 std::optional<double> Settings::Parse(const SettingInfo& info, std::string_view text) const {
     text = TrimAscii(text);
+    if (info.kind == SettingKind::Text) { return 0.0; } // (any text: the string is kept apart)
     if (info.kind == SettingKind::Choice) {
         for (std::size_t i = 0; i < info.choices.size(); ++i) {
             if (SameText(text, info.choices[i])) { return double(i); }
@@ -82,18 +90,22 @@ bool Settings::Define(SettingInfo info) {
     e.info = std::move(info);
     e.info.defaultValue = Normalise(e.info, e.info.defaultValue);
     e.value = e.info.defaultValue;
+    e.text = e.info.defaultText;
     for (const Pending& p : m_loaded) {
+        if (p.key == e.info.key && e.info.kind == SettingKind::Text) { e.savedText = p.text, e.text = p.text; continue; }
         if (p.key == e.info.key) {
             if (auto v = Parse(e.info, p.text)) { e.saved = Normalise(e.info, *v), e.value = *e.saved; }
             else if (e.info.kind == SettingKind::Choice) { e.missingChoice = p.text; } // e.g. a device not plugged in yet
         }
     }
     for (const Pending& p : m_overrides) {
+        if (p.key == e.info.key && e.info.kind == SettingKind::Text) { e.text = p.text, e.overridden = true; continue; }
         if (p.key == e.info.key) {
             if (auto v = Parse(e.info, p.text)) { e.value = Normalise(e.info, *v), e.overridden = true; }
         }
     }
-    e.startValue = e.value;
+    e.startValue = e.value, e.startText = e.text;
+    m_index.emplace(e.info.key, m_entries.size());
     m_entries.push_back(std::move(e));
     return true;
 }
@@ -112,6 +124,23 @@ std::string_view Settings::GetChoice(std::string_view key) const noexcept {
     const Entry* e = Find(key);
     if (!e || e->info.kind != SettingKind::Choice || e->info.choices.empty()) { return {}; }
     return e->info.choices[std::size_t(e->value)];
+}
+
+const std::string& Settings::GetText(std::string_view key) const noexcept {
+    static const std::string kEmpty;
+    const Entry* e = Find(key);
+    return e && e->info.kind == SettingKind::Text ? e->text : kEmpty;
+}
+
+bool Settings::SetText(std::string_view key, std::string_view text) {
+    Entry* e = Find(key);
+    if (!e || e->info.kind != SettingKind::Text) { return false; }
+    const bool changed = text != e->text;
+    e->text = std::string(text), e->overridden = false;
+    e->savedText = e->text == e->info.defaultText ? std::nullopt : std::optional<std::string>(e->text);
+    m_dirty = true;
+    if (changed) { Publish(*e); }
+    return true;
 }
 
 bool Settings::Set(std::string_view key, double value) {
@@ -167,6 +196,12 @@ bool Settings::Reset(std::string_view key) {
 
 void Settings::Override(std::string_view key, std::string_view text) {
     if (Entry* e = Find(key)) {
+        if (e->info.kind == SettingKind::Text) {
+            const bool changed = TrimAscii(text) != e->text;
+            e->text = std::string(TrimAscii(text)), e->overridden = true;
+            if (changed) { Publish(*e); }
+            return;
+        }
         if (auto v = Parse(e->info, text)) {
             const double value = Normalise(e->info, *v);
             const bool changed = value != e->value;
@@ -202,6 +237,7 @@ std::vector<const SettingInfo*> Settings::InCategory(std::string_view category) 
 bool Settings::RestartPending() const noexcept {
     for (const Entry& e : m_entries) {
         if (e.info.apply == SettingApply::Restart && e.saved.value_or(e.info.defaultValue) != e.startValue && !e.overridden) { return true; }
+        if (e.info.apply == SettingApply::Restart && e.info.kind == SettingKind::Text && e.savedText.value_or(e.info.defaultText) != e.startText && !e.overridden) { return true; }
     }
     return false;
 }
@@ -212,6 +248,8 @@ std::string Settings::Describe(std::string_view key) const {
     switch (e->info.kind) {
         case SettingKind::Toggle: return e->value != 0.0 ? "On" : "Off";
         case SettingKind::Choice: return std::string(GetChoice(key));
+        case SettingKind::Text: return e->text.empty() ? "(none)" : e->text;
+        case SettingKind::Integer:
         case SettingKind::Number:
             if (e->value == 0.0 && !e->info.zeroText.empty()) { return e->info.zeroText; }
             return e->info.unit.empty() ? Number(e->value) : Number(e->value) + " " + e->info.unit;
@@ -237,6 +275,8 @@ std::string Settings::Listing() const {
                     values = info->choices[0] + "|" + info->choices[1] + "|... (" + std::to_string(info->choices.size()) + " choices, see the settings menu)";
                 }
                 break;
+            case SettingKind::Text: values = "text"; break;
+            case SettingKind::Integer:
             case SettingKind::Number: values = Number(info->min) + ".." + Number(info->max) + (info->unit.empty() ? "" : " " + info->unit); break;
         }
         std::string line = "  " + info->key;
@@ -263,7 +303,10 @@ void Settings::Load(std::string_view text) {
         if (key.empty()) { continue; }
         std::erase_if(m_loaded, [&](const Pending& p) { return p.key == key; });
         m_loaded.push_back({key, value});
-        if (Entry* e = Find(key)) {
+        if (Entry* e = Find(key); e && e->info.kind == SettingKind::Text) {
+            e->savedText = value;
+            if (!e->overridden && value != e->text) { e->text = value, Publish(*e); }
+        } else if (e) {
             if (auto v = Parse(e->info, value)) {
                 e->saved = Normalise(e->info, *v);
                 if (!e->overridden && *e->saved != e->value) {
@@ -280,6 +323,10 @@ std::string Settings::Save() const {
                       "# default are listed; delete a line to go back to the default.\n";
     std::vector<std::string> written;
     for (const Entry& e : m_entries) {
+        if (e.info.kind == SettingKind::Text) {
+            if (e.savedText) { out += e.info.key + " = " + *e.savedText + "\n", written.push_back(e.info.key); }
+            continue;
+        }
         if (!e.missingChoice.empty()) { out += e.info.key + " = " + e.missingChoice + "\n", written.push_back(e.info.key); continue; }
         if (!e.saved) { continue; }
         out += e.info.key + " = ";

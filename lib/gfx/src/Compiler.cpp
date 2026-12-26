@@ -7,6 +7,7 @@
 //  3. dead maths          each kernel graph is rebuilt from its root, dropping unreachable nodes
 //  4. memory aliasing     transient images whose lifetimes do not overlap share a buffer slot
 #include <cstdlib>
+#include "macro/gfx/Switches.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -286,7 +287,7 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
     // its dependency level (1 + its inputs' and earlier same-buffer users'), keeping recording order within a level.
     // Backends that place barriers by dependency (Vulkan) then need none between steps of one level.
     std::vector<std::uint32_t> level(count, 0), runOf(count, 0); // (runOf: 0 = not in a reordered run)
-    if (!std::getenv("MACRO_GFX_NO_REORDER")) {
+    if (GetSwitches().reorder) {
         const auto movable = [&](std::uint32_t i) {
             const NodeKind k = nodes[i].kind;
             return k == NodeKind::Kernel || k == NodeKind::Compute || k == NodeKind::Upload;

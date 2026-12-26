@@ -21,10 +21,9 @@ MacroSim* macro_sim_create(const MacroSimConfig* config) {
     cfg.seed = config->seed ? config->seed : 1;
     cfg.fixedHz = config->fixed_hz > 0.0f ? config->fixed_hz : 60.0f;
     // Training runs many simulations side by side (one per core scales better than threads inside
-    // each), so a sim is single-threaded unless MACRO_SIM_THREADS asks otherwise. Results are the same
+    // each), so a sim is single-threaded unless worker_threads asks otherwise. Results are the same
     // either way (Box2D is deterministic for any worker count).
-    cfg.workerThreads = 0;
-    if (const char* threads = std::getenv("MACRO_SIM_THREADS")) { cfg.workerThreads = std::atoi(threads); }
+    cfg.workerThreads = config->worker_threads > 0 ? config->worker_threads : 0;
     auto sim = std::make_unique<MacroSim>();
     sim->engine = std::make_unique<macro::Engine>(cfg);
     // Headless composition: physics + game logic only.

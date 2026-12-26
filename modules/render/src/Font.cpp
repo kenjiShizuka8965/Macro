@@ -48,16 +48,10 @@ bool InitFace(Face& f, const std::vector<unsigned char>& bytes, int index) {
     f.scale = kBake / (height > 0 ? height : float(f.font->unitsPerEm));
     return true;
 }
+std::vector<std::string>& OwnFallbacks() { static std::vector<std::string> files; return files; } // (SetFontFallbackFiles)
+
 std::vector<std::string> SystemFallbacks() {
-    std::vector<std::string> files;
-    if (const char* env = std::getenv("MACRO_FONT_FALLBACKS")) { // first: the user's own choice
-        std::string list = env;
-        for (std::size_t start = 0; start <= list.size();) {
-            const std::size_t end = std::min(list.find(';', start), list.size());
-            if (end > start) { files.push_back(list.substr(start, end - start)); }
-            start = end + 1;
-        }
-    }
+    std::vector<std::string> files = OwnFallbacks(); // first: the game's own choice
 #if defined(_WIN32)
     std::string dir = "C:\\Windows\\Fonts\\";
     if (const char* windir = std::getenv("WINDIR")) { dir = std::string(windir) + "\\Fonts\\"; }
@@ -113,6 +107,7 @@ FontImageDecoder& ImageDecoder() { static FontImageDecoder d; return d; } // (se
 class Fallbacks {
 public:
     static Fallbacks& Get() { static Fallbacks f; return f; }
+    void Relist() { LockGuard lock(m_mutex); m_listed = false, m_nextFile = 0; } // (faces opened so far stay - atlases point at them - and are tried first)
     /// The first fallback face with a glyph for `codepoint` (null: none has it).
     const Face* Find(std::uint32_t codepoint) {
         LockGuard lock(m_mutex); // (font loads are rare: a spin lock is fine, and wasm has no std::mutex)
@@ -476,5 +471,6 @@ bool BakeFontAtlas(const ByteBuffer& bytes, Font& font, std::vector<std::uint32_
 }
 
 void SetFontImageDecoder(FontImageDecoder decoder) { ImageDecoder() = std::move(decoder); }
+void SetFontFallbackFiles(std::vector<std::string> files) { OwnFallbacks() = std::move(files), Fallbacks::Get().Relist(); }
 
 } // namespace macro

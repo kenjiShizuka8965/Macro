@@ -566,14 +566,13 @@ private:
 };
 #endif
 
+namespace { bool g_videoHardware = true; }
+void SetVideoHardwareDecode(bool on) { g_videoHardware = on; }
+bool VideoHardwareDecode() { return g_videoHardware; }
+
 std::unique_ptr<IMediaCodecs> CreateLibraryCodecs() {
 #if defined(MACRO_DLOPEN_CODECS)
-    if (std::getenv("MACRO_EAGER_CODECS")) { // (the old behaviour: open them now)
-        auto posix = std::make_unique<PosixCodecs>();
-        if (!posix->Any()) { return nullptr; }
-        return posix;
-    }
-    return std::make_unique<LazyPosixCodecs>();
+    return std::make_unique<LazyPosixCodecs>(); // (opened on first use)
 #else
     return nullptr;
 #endif

@@ -13,7 +13,7 @@
    ray tracing are written with the same public primitives a game uses. No hidden layer.
 4. **No state machines.** Every operation is a value with explicit inputs and outputs. Nothing depends on what was
    called before (unlike OpenGL's global state or Vulkan's command-buffer state).
-5. **Transparent.** `MACRO_RENDER_DEBUG=1` prints the compiled frame (passes, fused kernels, memory reuse, timings);
+5. **Transparent.** `--set dev.gfx.debug=1` (gfx::Switches::debug) prints the compiled frame (passes, fused kernels, memory reuse, timings);
    `=2` also prints generated shader code; an overlay draws the graph live. The compiler explains its decisions
    ("not fused: kernel B reads A with a 9-pixel neighbourhood, larger than the tile halo").
 6. **Same results on every backend.** Metal, Vulkan, WebGPU and the software renderer produce the same images (within
@@ -177,7 +177,7 @@ a few thousand lines; vendor quirks and extension handling live only there.
 ## Backends (status 5 Dec 2026)
 
 Software (reference), Vulkan (first GPU backend) and WebGPU (the Web; see GpuInterface.md "As built"). `Renderer(jobs, options,
-Backend::Vulkan)` or `MACRO_RENDER_BACKEND=vulkan`; an unavailable backend falls back to software with the reason in
+Backend::Vulkan)` or Backend::Default with gfx::Switches::defaultBackend = "vulkan"; an unavailable backend falls back to software with the reason in
 `BackendError()`. Vulkan also presents straight into a window (`AttachWindow`, two frames in flight); the software
 backend stays offscreen for now. Runtime kernels become GPU code through our own emitters (SPIR-V now; MSL/WGSL text for Metal and
 WebGPU next), not a bundled shader compiler.

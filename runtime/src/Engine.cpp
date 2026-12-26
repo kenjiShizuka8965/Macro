@@ -7,6 +7,8 @@
 #include "macro/core/Format.hpp"
 #include "macro/runtime/UserFolders.hpp"
 #include "PowerSampler.hpp"
+#include "macro/core/Cpu.hpp"
+#include "macro/core/simd/Gemm.hpp"
 #include "ThreadCalibrator.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -35,10 +37,7 @@ constexpr const char* kSettingsFile = "config://settings.txt";  ///< engine + ga
 Engine::Engine(EngineConfig config) : m_config(std::move(config)) {
     m_logger.AddSink(std::make_unique<ConsoleLogSink>(!m_config.terminal.empty()));
     SetDefaultLogger(&m_logger); // (backends and windows log through it: LogPrintf)
-    if (m_config.logLevel < 0) { // MACRO_DEBUG=N, like tinygrad's DEBUG
-        const char* env = std::getenv("MACRO_DEBUG");
-        m_config.logLevel = env && *env ? std::clamp(std::atoi(env), 0, 3) : 1;
-    }
+    if (m_config.logLevel < 0) { m_config.logLevel = 1; } // (--log-level N / --verbose / --quiet)
     static constexpr LogLevel kLevels[] = {LogLevel::Warning, LogLevel::Info, LogLevel::Debug, LogLevel::Trace};
     m_logger.SetMinimumLevel(kLevels[std::clamp(m_config.logLevel, 0, 3)]);
     m_assets = std::make_unique<AssetManager>(m_files, m_logger);
@@ -362,7 +361,7 @@ void Engine::DefineEngineSettings() {
                        .help = "OpenGL (compatible), gfx (Vulkan / Metal), Software (CPU only)", .kind = SettingKind::Choice,
                        .apply = SettingApply::Restart, .defaultValue = rendererDefault, .choices = rendererNames});
     m_settings.Define({.key = "performance.threads", .label = "CPU threads", .category = "Performance",
-                       .help = "Threads in the job pool, main thread included; 0 = every core", .kind = SettingKind::Number,
+                       .help = "Threads in the job pool, main thread included; 0 = every core", .kind = SettingKind::Integer,
                        .apply = SettingApply::Restart, .defaultValue = 0, .min = 0, .max = 64, .step = 1, .zeroText = "Every core"});
 
     m_settings.Define({.key = "display.lowLatency", .label = "Low latency", .category = "Display",
@@ -376,6 +375,22 @@ void Engine::DefineEngineSettings() {
     m_settings.Define({.key = "accessibility.subtitleBackground", .label = "Subtitle background", .category = "Accessibility",
                        .help = "Opacity of the box behind subtitles", .kind = SettingKind::Number, .defaultValue = 60, .min = 0,
                        .max = 100, .step = 10, .unit = "%"});
+    // Developer switches (not in players' menus): --set dev.cpu.simd=avx2 etc.
+    m_settings.Define({.key = "dev.cpu.simd", .label = "SIMD ceiling", .category = "Developer", .help = "Run the slower CPU paths (testing); auto: the best this CPU has",
+                       .kind = SettingKind::Choice, .apply = SettingApply::Restart, .defaultValue = 0, .choices = {"auto", "scalar", "sse2", "sse4", "avx2", "avx512"}});
+    m_settings.Define({.key = "dev.cpu.ownGemm", .label = "Own matrix kernels", .category = "Developer", .help = "macOS: our SGEMM instead of Accelerate (comparisons)",
+                       .kind = SettingKind::Toggle, .apply = SettingApply::Restart, .defaultValue = 0});
+    m_settings.Define({.key = "dev.power.debug", .label = "Power channel log", .category = "Developer", .help = "Log the raw power channels (macOS) for the first samples",
+                       .kind = SettingKind::Toggle, .defaultValue = 0});
+    { // (before anything picks its SIMD code or matrix kernel)
+        static constexpr SimdLevel kCeilings[] = {SimdLevel::Avx512, SimdLevel::Scalar, SimdLevel::Sse2, SimdLevel::Sse4, SimdLevel::Avx2, SimdLevel::Avx512};
+        SetSimdCeiling(kCeilings[std::clamp(int(m_settings.Get("dev.cpu.simd")), 0, 5)]);
+        SetSgemmOwnKernels(m_settings.GetBool("dev.cpu.ownGemm"));
+        SetPowerSamplerDebug(m_settings.GetBool("dev.power.debug"));
+        m_events.Subscribe<SettingChangedEvent>([this](const SettingChangedEvent& e) {
+            if (e.key == "dev.power.debug") { SetPowerSamplerDebug(m_settings.GetBool(e.key)); }
+        });
+    }
     m_settings.Define({.key = "accessibility.reduceMotion", .label = "Reduce motion", .category = "Accessibility",
                        .help = "Less camera shake, flashing and animation (games read this)", .kind = SettingKind::Toggle, .defaultValue = 0});
     const auto applySubtitles = [this] {

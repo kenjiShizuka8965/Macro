@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <memory>
+#include "macro/core/Events.hpp"
 #include "macro/core/FramePacer.hpp"
 #include "macro/core/Module.hpp"
 #include "macro/core/render/IRenderHooks.hpp"
@@ -39,6 +40,8 @@ public:
     void Shutdown(EngineContext& ctx) override;
 
 private:
+    void ApplyHdr(); ///< display.hdr* -> the render device
+    SubscriptionId m_settingsSubscription; ///< (dev.gfx.* / display.hdr* changes)
     void RecordWorld(EngineContext& ctx, World& world, const FrameTime& time);
     void Submit(EngineContext& ctx);
     void StartRenderThread();

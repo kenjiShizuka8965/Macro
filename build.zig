@@ -375,7 +375,7 @@ pub fn build(b: *std.Build) void {
     // gfx: the next-generation renderer (frame description -> frame compiler -> backends). Prototype stage: the
     // software backend runs it; Metal / Vulkan / WebGPU backends come next. Not used by the current hosts yet.
     // Backends: software everywhere; Vulkan wherever a loader may exist (loaded at run time, so no link dependency).
-    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "RangeAnalysis.cpp", "MemoryCheck.cpp", "lib/Autotune.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "effects/Crt.cpp", "effects/CrtSignal.cpp", "effects/Antialias.cpp", "effects/Bloom.cpp", "sim/Particles.cpp", "sim/Xpbd.cpp", "lib/RayTracing.cpp", "lib/Lightmap.cpp", "lib/NeuralField.cpp", "sim/Fluid.cpp", "effects/Fog.cpp", "effects/Video.cpp", "sim/Nedo.cpp", "lib/Nn.cpp", "lib/Kernels.cpp", "lib/RadianceSweep.cpp", "lib/Dtypes.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
+    const gfx_sources = [_][]const u8{ "Frame.cpp", "Switches.cpp", "Compiler.cpp", "RangeAnalysis.cpp", "MemoryCheck.cpp", "lib/Autotune.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "effects/Crt.cpp", "effects/CrtSignal.cpp", "effects/Antialias.cpp", "effects/Bloom.cpp", "sim/Particles.cpp", "sim/Xpbd.cpp", "lib/RayTracing.cpp", "lib/Lightmap.cpp", "lib/NeuralField.cpp", "sim/Fluid.cpp", "effects/Fog.cpp", "effects/Video.cpp", "sim/Nedo.cpp", "lib/Nn.cpp", "lib/Kernels.cpp", "lib/RadianceSweep.cpp", "lib/Dtypes.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
     // Each GPU API: its backend, or a stub that reports it unavailable (-Dgraphics; Metal's file is a stub without it).
     const gfx_vulkan: []const []const u8 = if (ctx.graphics.vulkan) &.{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp" } else &.{"vulkan/VulkanUnavailable.cpp"};
     const gfx_webgpu: []const []const u8 = if (ctx.graphics.webgpu) &.{"webgpu/WebGpuBackend.cpp"} else &.{"webgpu/WebGpuUnavailable.cpp"};
@@ -394,7 +394,7 @@ pub fn build(b: *std.Build) void {
     // The render module: one device per graphics API family (GL; gfx = Vulkan / Metal / WebGPU / software), each drawing
     // 2D and 3D. The GL device is compiled only with -Dgraphics containing opengl.
     const render_gl: []const []const u8 = if (ctx.graphics.opengl) &.{ "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp" } else &.{};
-    const render = engineModule(ctx, core, "render", std.mem.concat(b.allocator, []const u8, &.{ &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "RenderDevices.cpp", "Renderer3D.cpp", "ReflectionProbes.cpp", "Lights2D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp", "gfx/Atmosphere.cpp", "gfx/BakeAo.cpp", "gfx/BakeLightmap.cpp", "gfx/NeuralRenderer.cpp" }, render_gl }) catch @panic("oom"), "vendor/stb");
+    const render = engineModule(ctx, core, "render", std.mem.concat(b.allocator, []const u8, &.{ &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "RenderDevices.cpp", "Renderer3D.cpp", "ReflectionProbes.cpp", "Lights2D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp", "gfx/Atmosphere.cpp", "gfx/BakeAo.cpp", "gfx/BakeLightmap.cpp", "gfx/NeuralRenderer.cpp", "gfx/GfxSwitchSettings.cpp" }, render_gl }) catch @panic("oom"), "vendor/stb");
     _ = addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
 
@@ -852,7 +852,7 @@ pub fn build(b: *std.Build) void {
     b.step("fuzz", "Fuzz the engine's text parsers (bounds-checked build)").dependOn(&b.addRunArtifact(fuzz).step);
     // A short round in every test run (fixed seeds, a few seconds): a parser crash fails `zig build test` too.
     const run_fuzz_short = b.addRunArtifact(fuzz);
-    run_fuzz_short.setEnvironmentVariable("MACRO_FUZZ_SHORT", "1");
+    run_fuzz_short.addArg("--short");
     b.step("fuzz-short", "A short fuzz round (fixed seeds; also part of zig build test)").dependOn(&run_fuzz_short.step);
 
     // ---------------------------------------------------------------- tas (the scripted app tests, headless)
@@ -908,6 +908,7 @@ pub fn build(b: *std.Build) void {
     tests.root_module.linkLibrary(core);
     tests.root_module.addIncludePath(b.path("vendor/meshoptimizer")); // (the meshopt glTF test encodes its own data)
     const run_tests = b.addRunArtifact(tests);
+    run_tests.addPassthruArgs(); // (zig build ... -- --only=NAME etc.: tests/TestArgs.hpp)
     run_tests.setCwd(b.path(".")); // (reads fonts from assets/ and tests/data/)
     const core_test_step = b.step("core-test", "Run only the core unit tests (fast iteration)");
     core_test_step.dependOn(&run_tests.step);
@@ -919,8 +920,9 @@ pub fn build(b: *std.Build) void {
     wasm_tests.root_module.addIncludePath(b.path("modules/mods/include"));
     for ([_]*std.Build.Step.Compile{ mods, wasm_lib, core }) |lib| wasm_tests.root_module.linkLibrary(lib);
     const run_wasm_tests = b.addRunArtifact(wasm_tests);
+    run_wasm_tests.addPassthruArgs(); // (zig build ... -- --only=NAME etc.: tests/TestArgs.hpp)
     run_wasm_tests.setCwd(b.path("."));
-    const wasm_test_step = b.step("wasm-test", "Run the WebAssembly runtime tests (spec suite + budgets; MACRO_WASM_TEST=filter)");
+    const wasm_test_step = b.step("wasm-test", "Run the WebAssembly runtime tests (spec suite + budgets; -- --only=filter)");
     wasm_test_step.dependOn(&run_wasm_tests.step);
     test_step.dependOn(&run_wasm_tests.step);
     test_step.dependOn(&run_fuzz_short.step);
@@ -936,6 +938,7 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, steam, net, mods, wasm_lib, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, module_tests.root_module);
     const run_module_tests = b.addRunArtifact(module_tests);
+    run_module_tests.addPassthruArgs(); // (zig build ... -- --only=NAME etc.: tests/TestArgs.hpp)
     test_step.dependOn(&run_module_tests.step);
     b.step("module-test", "Run only the module tests").dependOn(&run_module_tests.step);
 
@@ -947,6 +950,7 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Step.Compile{ gfx, core }) |lib| gfx_tests.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, gfx_tests.root_module);
     const run_gfx_tests = b.addRunArtifact(gfx_tests);
+    run_gfx_tests.addPassthruArgs(); // (zig build ... -- --only=NAME etc.: tests/TestArgs.hpp)
     test_step.dependOn(&run_gfx_tests.step);
     b.step("gfx-test", "Run only the gfx (renderer) tests").dependOn(&run_gfx_tests.step);
 
@@ -1043,7 +1047,7 @@ pub fn build(b: *std.Build) void {
     }
     const demo_run = b.addRunArtifact(gfx_demo);
     demo_run.addPassthruArgs();
-    b.step("gfx-demo", "Run the CRT pipeline demo (software, or Vulkan with MACRO_RENDER_BACKEND=vulkan; writes PNGs; `-- window` shows it live)").dependOn(&demo_run.step);
+    b.step("gfx-demo", "Run the CRT pipeline demo (software, or `-- vulkan` first; writes PNGs; `-- window` shows it live)").dependOn(&demo_run.step);
 }
 
 const openxr_loader_sources = [_][]const u8{

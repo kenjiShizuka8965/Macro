@@ -1,9 +1,9 @@
-// CRT pipeline demo on the gfx renderer (software or Vulkan: MACRO_RENDER_BACKEND=vulkan): a terminal screen with an expanding "strike" ring, shown through
+// CRT pipeline demo on the gfx renderer (software, or Vulkan with `vulkan` first): a terminal screen with an expanding "strike" ring, shown through
 // gfx/Crt.hpp (Lottes CRTS beam + crt-beans widths + crtemu persistence + halation + hum bar + exposure), and the
 // Blur Busters / Lottes rolling-scan beam simulator as it would run on a 240 Hz display.
 //
 //   zig build gfx-demo -- [frames] [out-dir]
-//   MACRO_RENDER_BACKEND=vulkan zig build gfx-demo -- window [seconds] [vsync|lowlatency|immediate]
+//   zig build gfx-demo -- vulkan window [seconds] [vsync|lowlatency|immediate]
 // The window mode runs the CRT live in a window (Vulkan presents it; resizable, letterboxed) and prints the frame
 // rate and where each frame's time goes once a second. It stops when the window closes or after `seconds`.
 // S saves a 16-bit screenshot without stalling the frame (ReadbackLater); Escape quits.
@@ -11,6 +11,7 @@
 // when given) and prints the compiled plan and timings with fusion on and off. MACRO_RENDER_DEBUG=2 also prints
 // the generated Slang.
 #include <algorithm>
+#include "macro/gfx/Switches.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -113,7 +114,7 @@ int RunWindow(int argc, char** argv) {
     if (r.UseProgramCache(files)) { std::printf("compiled GPU programs kept in %s\n", files.NativePath(Uri("cache://gpu/")).c_str()); }
     NativeWindow native = window->Native();
     if (!r.AttachWindow(native, mode)) {
-        std::fprintf(stderr, "cannot show frames in a window: %s\n(MACRO_RENDER_BACKEND=vulkan selects the Vulkan backend)\n", r.WindowError().c_str());
+        std::fprintf(stderr, "cannot show frames in a window: %s\n(`vulkan` as the first argument selects the Vulkan backend)\n", r.WindowError().c_str());
         return 1;
     }
     const std::vector<Vertex> text = TerminalText();
@@ -175,6 +176,11 @@ int RunWindow(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && (std::string(argv[1]) == "vulkan" || std::string(argv[1]) == "metal")) { // (first: the backend; the rest as before)
+        gfx::Switches w = gfx::GetSwitches();
+        w.defaultBackend = argv[1], gfx::SetSwitches(w);
+        --argc, ++argv;
+    }
     if (argc > 1 && std::string(argv[1]) == "window") { return RunWindow(argc, argv); }
     const int frames = argc > 1 ? std::max(1, std::atoi(argv[1])) : 45;
     // Files go through the virtual file system: screenshots:// is the user's Pictures folder unless an output

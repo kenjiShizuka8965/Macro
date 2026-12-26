@@ -493,6 +493,7 @@ void UiModule::StepSetting(const std::string& key, int direction, bool wrap) {
             if (n > 0) { m_settings->Set(key, std::fmod(v + direction + n, n)); }
             break;
         }
+        case SettingKind::Integer:
         case SettingKind::Number: {
             const double step = info->step > 0 ? info->step : (info->max - info->min) / 20.0;
             double next = v + direction * step;
@@ -506,6 +507,7 @@ void UiModule::StepSetting(const std::string& key, int direction, bool wrap) {
             m_settings->Set(key, next);
             break;
         }
+        case SettingKind::Text: break; // (typed, not stepped)
     }
     if (m_screens.m_log) { m_screens.m_log->Info("UI", "setting '{}' = {}", key, m_settings->Get(key)); } // TAS scripts assert on this
 }

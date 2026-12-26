@@ -74,11 +74,10 @@ public:
         // first - NVDEC (_cuvid), Intel Quick Sync (_qsv), V4L2 memory-to-memory (ARM boards) - all hand back NV12
         // in system memory, which the NV12 path uploads as it is. One that will not open (no such GPU, no driver)
         // falls through to the software decoders: dav1d first for AV1, then FFmpeg's own.
-        // MACRO_VIDEO_SOFTWARE=1 skips the hardware ones.
+        // dev.video.hardwareDecode off skips the hardware ones.
         const std::string& c = s->m_track.codec;
         std::vector<std::pair<std::string, bool>> names; // (decoder, hardware)
-        const char* soft = std::getenv("MACRO_VIDEO_SOFTWARE");
-        if (!(soft && *soft == '1')) {
+        if (VideoHardwareDecode()) {
             for (const char* suffix : {"_cuvid", "_qsv", "_v4l2m2m"}) { names.emplace_back(c + suffix, true); }
         }
         if (c == "av1") { names.emplace_back("libdav1d", false), names.emplace_back("libaom-av1", false); }

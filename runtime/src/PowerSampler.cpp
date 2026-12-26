@@ -25,6 +25,11 @@
 
 namespace macro {
 
+namespace { bool g_powerDebug = false; }
+void SetPowerSamplerDebug(bool on) { g_powerDebug = on; }
+bool PowerSamplerDebug() { return g_powerDebug; }
+
+
 namespace {
 #if defined(__linux__) && !defined(__wasm__)
 bool ReadNumber(const std::string& path, unsigned long long& value) {
@@ -113,8 +118,8 @@ void ReadIoReport(PowerSampler::Platform& p, double& gpuWatts, double& cpuWatts)
         if (CFDictionaryRef d = p.delta(p.previous, current, nullptr)) {
             const auto channels = static_cast<CFArrayRef>(CFDictionaryGetValue(d, CFSTR("IOReportChannels")));
             double gpu = 0, cpu = 0, cpuTotal = -1, gpuEnergy = -1;
-            static const bool debug = [] { const char* e = std::getenv("MACRO_POWER_DEBUG"); return e && *e == '1'; }();
-            static int printed = 0; // samples printed (MACRO_POWER_DEBUG)
+            const bool debug = PowerSamplerDebug();
+            static int printed = 0; // samples printed (dev.power.debug)
             for (CFIndex i = 0, n = channels ? CFArrayGetCount(channels) : 0; i < n; ++i) {
                 const auto ch = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(channels, i));
                 const std::string name = ToStd(p.channelName(ch)), unit = ToStd(p.unitLabel(ch));

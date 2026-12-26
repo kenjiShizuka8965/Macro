@@ -1,5 +1,6 @@
 // Renderer: compile cache + capture/replay (layer 2) driving a backend (layer 3: Software*.cpp, vulkan/).
 #include "macro/core/Log.hpp"
+#include "macro/gfx/Switches.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -30,6 +31,7 @@ struct Renderer::Impl {
     CompileOptions options;
     FrameBuilder frame;
     std::unordered_map<std::uint64_t, Plan> cache;
+    std::uint64_t planEpoch = PlanEpoch();
     std::unique_ptr<IBackend> backend;
     std::string backendError, windowError;
     FrameOutput output;
@@ -52,17 +54,12 @@ Renderer::Renderer(IJobSystem* jobs, CompileOptions options, Backend backend) : 
     }
     m->jobs = jobs;
     m->options = options;
-    if (m->options.debug < 0) {
-        const char* env = std::getenv("MACRO_RENDER_DEBUG");
-        const char* general = std::getenv("MACRO_DEBUG"); // MACRO_DEBUG=3: plans, 4: + generated code
-        m->options.debug = env ? std::atoi(env) : general ? std::max(0, std::atoi(general) - 2) : 0;
-    }
+    if (m->options.debug < 0) { m->options.debug = GetSwitches().debug; }
     if (backend == Backend::Default) {
 #if defined(__wasm__)
         backend = Backend::WebGpu; // the Web build: WebGPU when the browser has it
 #else
-        const char* env = std::getenv("MACRO_RENDER_BACKEND");
-        const std::string_view name = env ? env : "";
+        const std::string_view name = GetSwitches().defaultBackend;
         backend = name == "vulkan" ? Backend::Vulkan : name == "metal" ? Backend::Metal : Backend::Software;
 #endif
     }
@@ -111,10 +108,10 @@ bool Renderer::SaveProgramCache() {
 
 FrameBuilder& Renderer::BeginFrame() {
     m->frame.Reset();
-    m->frame.SetHostComputeAvailable(m->backend->SupportsHostCompute() && !std::getenv("MACRO_GFX_NO_HOST_COMPUTE")); // (A/B: interpreted kernels)
-    m->frame.SetHardwareRayQuery(m->backend->SupportsRayQuery() && !std::getenv("MACRO_GFX_NO_RAY_QUERY")); // (A/B: the BVH walk)
+    m->frame.SetHostComputeAvailable(m->backend->SupportsHostCompute() && GetSwitches().hostCompute); // (A/B: interpreted kernels)
+    m->frame.SetHardwareRayQuery(m->backend->SupportsRayQuery() && GetSwitches().rayQuery); // (A/B: the BVH walk)
     m->frame.SetFragmentStores(m->backend->Capabilities().fragmentStores);
-    m->frame.SetFragmentInterlock(m->backend->Capabilities().fragmentStores && m->backend->Capabilities().fragmentInterlock && !std::getenv("MACRO_GFX_NO_INTERLOCK"));
+    m->frame.SetFragmentInterlock(m->backend->Capabilities().fragmentStores && m->backend->Capabilities().fragmentInterlock && GetSwitches().interlock);
     return m->frame;
 }
 
@@ -193,6 +190,7 @@ FrameStats Renderer::EndFrame() {
     const auto t0 = std::chrono::steady_clock::now();
     const std::uint64_t shape = FrameShape(m->frame);
     const double shapeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (m->planEpoch != PlanEpoch()) { m->cache.clear(), m->backend->PlansEvicted(), m->planEpoch = PlanEpoch(); } // (a plan switch changed)
     auto it = m->options.replay ? m->cache.find(shape) : m->cache.end();
     if (it == m->cache.end()) {
         if (m->cache.size() >= 32) { m->cache.clear(), m->backend->PlansEvicted(); } // simple bound; frames rarely have many shapes
@@ -202,7 +200,7 @@ FrameStats Renderer::EndFrame() {
         m->lastText = it->second.text;
         m->lastSlang = it->second.slang;
         if (m->options.debug >= 1) { LogPrintf(LogLevel::Info, "%s", it->second.text.c_str()); }
-        else if (it->second.stats.memoryErrors > 0 || (it->second.stats.memoryFindings > 0 && std::getenv("MACRO_GFX_MEMORY_CHECK"))) { // (errors always; the rest on request)
+        else if (it->second.stats.memoryErrors > 0 || (it->second.stats.memoryFindings > 0 && GetSwitches().memoryCheck)) { // (errors always; the rest on request)
             const std::string& t = it->second.text;
             const std::size_t at = t.find("memory check (");
             LogPrintf(LogLevel::Warning, "[gfx] %s", at == std::string::npos ? "memory check\n" : t.c_str() + at);

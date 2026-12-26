@@ -97,13 +97,13 @@ def build(name, srcs):
     return exe
 
 
-def run(name, exe, env_extra):
+def run(name, exe, args):
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=1:abort_on_error=0:halt_on_error=1:detect_stack_use_after_return=1",
-               UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0", **env_extra)
+               UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0") # (the sanitizers' own options)
     t0 = time.time()
     log = os.path.join(OUT, name + ".log")
     with open(log, "w", encoding="utf-8") as f: # (streamed: a long run shows its reports as it goes)
-        r = subprocess.run([exe], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, text=True, env=env)
+        r = subprocess.run([exe, *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, text=True, env=env)
     out = open(log, encoding="utf-8", errors="replace").read()
     reports = [l for l in out.splitlines() if "runtime error:" in l or "ERROR: AddressSanitizer" in l or "ERROR: LeakSanitizer" in l]
     print(f"{name}: exit {r.returncode}, {time.time() - t0:.0f} s, {len(reports)} sanitizer report(s)")
@@ -135,13 +135,13 @@ def main():
     ok = True
     if "core" in which:
         exe = build("core_tests", base + ["tests/core_tests.cpp"])
-        ok = bool(exe) and run("core_tests", exe, {}) and ok
+        ok = bool(exe) and run("core_tests", exe, []) and ok
     if "gfx" in which:
         exe = build("gfx_tests", base + gfx + ["tests/gfx_tests.cpp"])
-        ok = bool(exe) and run("gfx_tests", exe, {}) and ok
-    if "wasm" in which: # (MACRO_WASM_DIFF: fewer differential programs, ASan is ~3x slower)
+        ok = bool(exe) and run("gfx_tests", exe, []) and ok
+    if "wasm" in which: # (--diff: fewer differential programs, ASan is ~3x slower)
         exe = build("wasm_tests", base + wasm_sources() + ["tests/wasm_tests.cpp"])
-        ok = bool(exe) and run("wasm_tests", exe, {"MACRO_WASM_DIFF": "1000"}) and ok
+        ok = bool(exe) and run("wasm_tests", exe, ["--diff=1000"]) and ok
     return 0 if ok else 1
 
 

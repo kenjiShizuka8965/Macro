@@ -91,6 +91,10 @@ const char* CpuFeatureSummary() {
     return summary.c_str();
 }
 
+namespace { SimdLevel g_simdCeiling = SimdLevel::Avx512; }
+
+void SetSimdCeiling(SimdLevel ceiling) { g_simdCeiling = ceiling; }
+
 SimdLevel ChosenSimd() {
     static const SimdLevel level = [] {
         const CpuFeatures& f = DetectCpu();
@@ -99,11 +103,7 @@ SimdLevel ChosenSimd() {
                        : f.avx2 && f.fma && f.f16c ? SimdLevel::Avx2
                        : f.sse42 ? SimdLevel::Sse4
                        : f.sse2 ? SimdLevel::Sse2 : SimdLevel::Scalar;
-        if (const char* cap = std::getenv("MACRO_SIMD")) { // a ceiling, for testing the other paths
-            for (SimdLevel l : {SimdLevel::Scalar, SimdLevel::Sse2, SimdLevel::Sse4, SimdLevel::Avx2, SimdLevel::Avx512}) {
-                if (std::strcmp(cap, SimdName(l)) == 0 && best != SimdLevel::Neon && l < best) { best = l; }
-            }
-        }
+        if (best != SimdLevel::Neon && g_simdCeiling < best) { best = g_simdCeiling; } // (a ceiling, for testing the other paths)
         return best;
     }();
     return level;
