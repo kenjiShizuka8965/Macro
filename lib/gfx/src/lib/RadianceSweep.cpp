@@ -51,7 +51,7 @@ void RadianceCells::AddLight(std::array<float, 3> position, std::array<float, 3>
     (void)volume;
 }
 
-void RadianceCells::AddBox(std::array<float, 3> mn, std::array<float, 3> mx, float extinction) {
+void RadianceCells::AddBox(std::array<float, 3> mn, std::array<float, 3> mx, float extinction, std::array<float, 3> colour) {
     const float h = grid.cell;
     const std::uint32_t n[3] = {grid.nx, grid.ny, grid.nz};
     int lo[3], hi[3];
@@ -69,13 +69,19 @@ void RadianceCells::AddBox(std::array<float, 3> mn, std::array<float, 3> mx, flo
                     const float c0 = grid.origin[std::size_t(a)] + float(c[a]) * h, c1 = c0 + h;
                     cover *= std::max(0.0f, std::min(c1, mx[std::size_t(a)]) - std::max(c0, mn[std::size_t(a)])) / h;
                 }
-                data[((std::size_t(z) * grid.ny + std::size_t(y)) * grid.nx + std::size_t(x)) * 4 + 3] += extinction * cover;
+                const std::size_t cell = (std::size_t(z) * grid.ny + std::size_t(y)) * grid.nx + std::size_t(x);
+                data[cell * 4 + 3] += extinction * cover;
+                float* a = &albedo[cell * 4]; // (running average weighted by cover)
+                const float total = a[3] + cover;
+                if (total > 0.0f) { for (int c = 0; c < 3; ++c) { a[c] = (a[c] * a[3] + colour[std::size_t(c)] * cover) / total; } }
+                a[3] = std::min(total, 1.0f);
             }
         }
     }
 }
 
-Image SweepRadiance(FrameBuilder& f, const std::string& name, const RadianceGrid& grid, StorageBuffer cells) {
+namespace {
+Image SweepOnce(FrameBuilder& f, const std::string& name, const RadianceGrid& grid, StorageBuffer cells) {
     const std::uint32_t nx = grid.nx, ny = grid.ny, nz = grid.nz, slots = ny * nz, cellsCount = grid.Cells();
     const std::uint32_t perThread = (slots + 63) / 64, planes = nx + ny + nz - 2;
     const float h = grid.cell;
@@ -159,6 +165,52 @@ Image SweepRadiance(FrameBuilder& f, const std::string& name, const RadianceGrid
         }
         return Combine(sum.x(), sum.y(), sum.z(), Expr(1.0f));
     });
+}
+
+} // namespace
+
+Image SweepRadiance(FrameBuilder& f, const std::string& name, const RadianceGrid& grid, StorageBuffer cells, StorageBuffer albedo, int bounces) {
+    Image total = SweepOnce(f, name, grid, cells);
+    if (!albedo.IsValid()) { return total; }
+    const std::uint32_t nx = grid.nx, ny = grid.ny, nz = grid.nz, cellsCount = grid.Cells();
+    const float h = grid.cell;
+    Image last = total;
+    for (int b = 0; b < std::clamp(bounces, 0, 2); ++b) {
+        // the bounce's sources: each open cell takes, from each solid neighbour, its colour x the irradiance on the
+        // face turned towards this cell / (2 pi h) (a surface's exitance as an isotropic source, half lost into the wall)
+        const std::string tag = name + " bounce " + std::to_string(b + 1);
+        const StorageBuffer next = f.Storage(tag + " cells", cellsCount * 4);
+        const StorageBuffer bufs[] = {cells, albedo, next};
+        const Image ins[] = {last};
+        f.Compute(tag + ".sources", cellsCount, 1, ins, bufs, [&](KernelContext& k) {
+            const Expr cell = k.ThreadIndex();
+            const Expr cf = ToFloat(cell);
+            const Expr z = Floor(cf / float(nx * ny)), rem = cf - z * float(nx * ny), y = Floor(rem / float(nx)), x = rem - y * float(nx);
+            const Expr own = k.Load(0, IMul(cell, Bits(4u)));
+            Expr src = Expr(0.0f);
+            for (int a = 0; a < 6; ++a) { // neighbour on side a (0 -x ... ) - the face of this cell looking at it
+                const int axis = a / 2;
+                const float step = (a % 2 == 0) ? -1.0f : 1.0f;
+                const Expr nxp = x + (axis == 0 ? step : 0.0f), nyp = y + (axis == 1 ? step : 0.0f), nzp = z + (axis == 2 ? step : 0.0f);
+                const Expr inside = (1.0f - Less(nxp, Expr(0.0f))) * Less(nxp, Expr(float(nx))) * (1.0f - Less(nyp, Expr(0.0f))) * Less(nyp, Expr(float(ny))) *
+                                    (1.0f - Less(nzp, Expr(0.0f))) * Less(nzp, Expr(float(nz)));
+                const Expr ncell = ToInt(Select(inside, nxp + (nyp + nzp * float(ny)) * float(nx), Expr(0.0f)));
+                const Expr alb = k.Load(1, IMul(ncell, Bits(4u)));
+                // the neighbour's surface faces this cell: normal = -(direction to the neighbour) -> face index
+                const int face = axis * 2 + ((a % 2 == 0) ? 0 : 1); // (neighbour at -x: its face +x (0) ...)
+                const Expr row = (Expr(float(face * int(ny))) + y) * float(nz) + z;
+                const Expr e = k.Texel(0, Combine(x, row, Expr(0.0f), Expr(0.0f)));
+                src = src + Combine(alb.x() * e.x(), alb.y() * e.y(), alb.z() * e.z(), Expr(0.0f)) * (alb.w() * inside);
+            }
+            const Expr open = Saturate(1.0f - own.w() * h * 0.25f); // (cells mostly solid emit nothing)
+            const Expr s = src * (open / (6.2831853f * h));
+            return k.Store(2, IMul(cell, Bits(4u)), Combine(s.x(), s.y(), s.z(), own.w()));
+        });
+        last = SweepOnce(f, tag, grid, next);
+        const Image sum[] = {total, last};
+        total = f.Kernel(tag + ".add", sum, total.desc, [](KernelContext& k) { return k.Sample(0) + k.Sample(1); });
+    }
+    return total;
 }
 
 Expr SampleRadiance(KernelContext& k, int input, const RadianceGrid& grid, Expr p, Expr n) {

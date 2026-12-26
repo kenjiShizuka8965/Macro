@@ -432,6 +432,7 @@ struct View3D {
         int nx = 64, ny = 16, nz = 64;
         float intensity = 1.0f;
         float lightRadius = 0.0f; ///< metres each light is spread over (0: 1.5 cells)
+        int bounces = 1;          ///< 0-2: light the lit surfaces give back (their base colour), one more sweep each
     } radiance;
 };
 

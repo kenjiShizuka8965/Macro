@@ -2239,6 +2239,35 @@ void TestMemoryCheck() {
     }, 64, 1, 1);
 }
 
+/// Radiance sweeping, one bounce: beside a red wall, the side of a probe turned towards the wall (which the light
+/// cannot reach directly) is lit red by the wall.
+void TestRadianceBounce() {
+    using namespace gfx::lib;
+    RadianceGrid grid;
+    grid.nx = 32, grid.ny = 8, grid.nz = 32, grid.cell = 0.5f;
+    for (int bounces : {0, 1}) {
+        RadianceCells cells(grid);
+        cells.AddLight({8.0f, 2.0f, 8.0f}, {1, 1, 1}, 0.75f);
+        cells.AddBox({10.0f, 0.0f, 4.0f}, {10.5f, 4.0f, 12.0f}, 40.0f, {0.9f, 0.1f, 0.1f});
+        Renderer r(nullptr, CompileOptions{.replay = false, .skipUnchanged = false, .debug = 0}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        std::vector<std::uint32_t> words(cells.data.size()), albedo(cells.albedo.size());
+        std::memcpy(words.data(), cells.data.data(), words.size() * 4), std::memcpy(albedo.data(), cells.albedo.data(), albedo.size() * 4);
+        const Image cube = SweepRadiance(f, "bounce", grid, f.Storage("cells", std::uint32_t(words.size()), words, 1), f.Storage("albedo", std::uint32_t(albedo.size()), albedo, 1), bounces);
+        const ReadbackId id = f.Readback(cube);
+        f.Present(cube);
+        const FrameStats st = r.EndFrame();
+        const ImageData* d = r.Read(id);
+        CHECK(d && st.memoryFindings == 0);
+        if (!d) { continue; }
+        const std::size_t x = std::size_t(9.25f / grid.cell), y = 4, z = 16, row = (0 * grid.ny + y) * grid.nz + z; // face +x, towards the wall
+        const float* px = &d->rgba[(row * grid.nx + x) * 4];
+        std::printf("radiance bounce (%d): face towards the red wall %.4f %.4f %.4f\n", bounces, px[0], px[1], px[2]);
+        if (bounces == 0) { CHECK(px[0] < 0.01f); }
+        else { CHECK(px[0] > 0.01f && px[0] > 4.0f * px[1]); }
+    }
+}
+
 /// Radiance sweeping (lib/RadianceSweep): a light in an empty grid falls off roughly as 1 / r^2 in every direction,
 /// and a wall casts a shadow behind it.
 void TestRadianceSweep() {
@@ -4322,6 +4351,7 @@ int main() {
     run("TestStorage", &TestStorage);
     run("TestMemoryCheck", &TestMemoryCheck);
     run("TestRadianceSweep", &TestRadianceSweep);
+    run("TestRadianceBounce", &TestRadianceBounce);
     run("TestDisplayEncoding", &TestDisplayEncoding);
     run("TestBakeAo", &TestBakeAo);
     run("TestLoops", &TestLoops);

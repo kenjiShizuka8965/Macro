@@ -2358,3 +2358,11 @@
   lab3d gallery key 4: night + 256 coloured lights drifting over the floor (screenshot checked).
 - Known limits: ray effects far from small lights, AABB occupancy (rotated thin walls block too much), no bounce
   yet, fixed grid (no camera-following cascades), CPU injection every frame.
+
+## 2026-12-26 01:45 - radiance sweeping: bounces
+- RadianceCells keeps the solid content's colour per cell (AddBox colour, cover-weighted); SweepRadiance(...,
+  albedo, bounces 0-2): a sources pass (each open cell: neighbours' colour x irradiance on the face turned to it /
+  (2 pi h)) then another sweep, added to the first. View3D::RadianceVolume::bounces (default 1; full rebuild,
+  epoch bumped); the 3D renderer passes the draws' base colour (x (1 - metallic)).
+- Tests: gfx TestRadianceBounce (red wall: the face turned to it 0 -> 0.140 / 0.016 / 0.016); module radiance
+  volume still matches the analytic light (0.41 vs 0.35), dark behind the wall. Full suites, lint, fuzz-short pass.

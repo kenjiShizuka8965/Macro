@@ -2138,30 +2138,36 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             const auto c = linear(l->color, l->intensity);
             cells.AddLight({l->position.x, l->position.y, l->position.z}, {c[0], c[1], c[2]}, rv.lightRadius);
         }
-        auto addBox = [&](const Mesh& mesh, const Mat4& world) {
+        auto addBox = [&](const Mesh& mesh, const Mat4& world, const Material3D& material) {
             Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
             for (int corner = 0; corner < 8; ++corner) {
                 const Vec3 p = world.TransformPoint({mesh.box[(corner & 1) ? 3 : 0], mesh.box[(corner & 2) ? 4 : 1], mesh.box[(corner & 4) ? 5 : 2]});
                 lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}, hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
             }
-            cells.AddBox({lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z});
+            const auto colour = linear(material.baseColor, 1.0f);
+            cells.AddBox({lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z}, 40.0f, {colour[0] * (1.0f - material.metallic), colour[1] * (1.0f - material.metallic), colour[2] * (1.0f - material.metallic)});
         };
         for (const Draw3D& d : view.draws) {
             if (d.material.alpha == Material3D::Alpha::Blend || !d.material.castsShadows) { continue; }
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
             if (d.instanceCount > 0) {
-                for (std::uint32_t i = 0; i < d.instanceCount && d.firstInstance + i < view.instances.size(); ++i) { addBox(it->second, view.instances[d.firstInstance + i] * d.world); }
+                for (std::uint32_t i = 0; i < d.instanceCount && d.firstInstance + i < view.instances.size(); ++i) { addBox(it->second, view.instances[d.firstInstance + i] * d.world, d.material); }
             } else {
-                addBox(it->second, d.world);
+                addBox(it->second, d.world, d.material);
             }
         }
         std::vector<std::uint32_t> words(cells.data.size());
         std::memcpy(words.data(), cells.data.data(), words.size() * 4);
         auto& kept = m_radianceWords[view.target.value];
         kept = std::move(words);
-        const gfx::StorageBuffer in = f.Storage("3D radiance cells " + std::to_string(view.target.value), std::uint32_t(kept.size()), kept, m_frame);
-        radianceImage = gfx::lib::SweepRadiance(f, "3D radiance " + std::to_string(view.target.value), grid, in);
+        auto& keptAlbedo = m_radianceWords[view.target.value | 0x80000000u];
+        keptAlbedo.resize(cells.albedo.size());
+        std::memcpy(keptAlbedo.data(), cells.albedo.data(), keptAlbedo.size() * 4);
+        const std::string tag = std::to_string(view.target.value);
+        const gfx::StorageBuffer in = f.Storage("3D radiance cells " + tag, std::uint32_t(kept.size()), kept, m_frame);
+        const gfx::StorageBuffer alb = rv.bounces > 0 ? f.Storage("3D radiance albedo " + tag, std::uint32_t(keptAlbedo.size()), keptAlbedo, m_frame) : gfx::StorageBuffer{};
+        radianceImage = gfx::lib::SweepRadiance(f, "3D radiance " + tag, grid, in, alb, rv.bounces);
         radianceUse.grid = grid, radianceUse.intensity = rv.intensity;
     }
     ContactUse contactUse; // (after the decals': the last uniforms, only the opaque passes read them)
