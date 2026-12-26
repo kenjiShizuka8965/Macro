@@ -206,3 +206,8 @@
   volume, holes carved by bullets/HE.
 - Feature parity review against Cycles (Apache 2.0: ideas + code can be read) / EEVEE (GPL: ideas only).
 - vsync / lowLatency live (swapchain recreate); render-device soft restart for device-level switches.
+- gfx compiler: same-name f.Storage in one frame must be one resource (dedupe by name in FrameBuilder::Storage, or
+  order nodes sharing a persistent name); debug assert when Storage data changes before EndFrame. (PLAN NEXT 1)
+- GLM briefs sent 26 Dec 16:10 (path tracer parity, neural rendering, volumetric smoke, gfx API footguns): fold in
+  the replies when they land (save to docs/research/reports/).
+- Neural: unclipped HDR training target (path accumulation, not the tone-mapped view).

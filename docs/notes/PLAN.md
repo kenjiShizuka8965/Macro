@@ -1,4 +1,28 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
+# PLAN additions (26 Dec 2026 16:10) - after the GLM ten / leftovers / glim / path tracer + baker / neural stage 1
+# (all done today). GLM briefs sent 16:10 (save replies to docs/research/reports/2026-12-26-glm-<name>.md):
+#   - docs/research/briefs/2026-12-26-glm-path-tracer-parity.md   (Cycles parity, Bistro-driven build order)
+#   - docs/research/briefs/2026-12-26-glm-neural-rendering.md     (hash grid, bf16/fp16/fp8, live NRC, specular chains)
+#   - docs/research/briefs/2026-12-26-glm-volumetric-smoke.md     (CS2 smoke: flood fill + ray-marched volume)
+#   - docs/research/briefs/2026-12-26-glm-gfx-api-footguns.md     (frame-graph hazards: same-name Storage etc.)
+NEXT, in order (re-rank when the reports land):
+1. gfx compiler: same-name Storage in one frame -> ONE resource. FrameBuilder::Storage de-duplicates by name within a
+   frame (returns the first node; a later call with data/version merges or asserts on conflict), or the compiler orders
+   every node sharing a persistent name in record order. Today the second handle is NOT ordered after compute writes
+   to the first (MlpGpuTrainer read stale weights). Plus a debug assert when a Storage span's data changes before
+   EndFrame (the freed-vector bug).
+2. Neural renderer: unclipped HDR training target (the path tracer's accumulation, scene-referred, not the tone-mapped
+   view); live fine-tuning (a few GPU steps per frame on the newest path samples); bf16 training where supported /
+   fp16 + loss scaling elsewhere (fp32 master + moments), fp16 inference; hash-grid encoding; specular-chain queries.
+3. Path tracer: dielectric BSDF (glass / liquids, Fresnel, refraction, TIR, rough transmission, nested media), then
+   area / mesh lights with MIS + light tree, then volumes; caustics after (MNEE or light tracing).
+4. Bistro (ORCA, CC-BY 4.0; FBX only - the user downloads and exports glTF from Blender, or we fix our FBX import):
+   test scene for 1-3. Needs: BVH > 150k triangles (two-level instancing), > 8 textures in the path tracer, never
+   committed (size), attribution in THIRD_PARTY when used.
+5. Cycles parity checklist doc (Apache 2.0 code readable; EEVEE GPL = ideas only), worked through in Bistro order.
+6. CS2-style volumetric smoke as the first user of a general volume-field component (fog banks, dust, clouds).
+7. vsync / lowLatency live (swapchain recreate); render-device soft restart so device-level switches apply live.
+
 # PLAN v3 (25 Dec 2026 04:20) - PLAN v2 (below) re-ranked by the GLM gap audit (docs/audit/2026-12-25-glm-gap-audit.md,
 # accepted) plus the user's 04:09 additions. v2 keeps the detail of each item; this list is the ORDER. Machines while
 # the user sleeps: m5-air + macmini only (xtx-win / xtx-linux off) - Windows items wait.
