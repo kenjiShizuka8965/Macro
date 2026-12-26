@@ -2615,3 +2615,10 @@
   from low ones) - all 32 bits are needed.
 - TestPathTracerSobol: 16 samples vs 384-sample reference: rmse 0.0113 Sobol vs 0.0237 hash (2.1x, ~4.5x fewer samples
   for equal error), means agree. TestPathTracerTextures now also runs on Vulkan/Metal (lavapipe: identical).
+
+## 2026-12-26 13:48 — path tracer: shadow terminator fix
+- TerminatorShift (Hanika 2021): shadow rays start from the point lifted by the vertices' tangent planes (barycentric
+  blend, only where below). Needs no vertex positions: P - pA = u e1 + v e2, so the per-triangle extra buffer grew to
+  16 words (+ edges e1, e2). Used by the path tracer and the direct-light feature. MACRO_PATH_TERMINATOR=0 disables.
+- TestPathTracerTerminator: 10x6 sphere lit from the side, direct feature vs smooth raster: 0 self-shadowed pixels with
+  the fix vs 39 without; mean error 0.0004 vs 0.0059.

@@ -2823,6 +2823,61 @@ static void TestPathTracerSobol() {
     CHECK(eS < eH * 0.9 && std::fabs(mS - mR) < 0.02 * mR && std::fabs(mH - mR) < 0.02 * mR);
 }
 
+// The shadow terminator fix: a low-poly sphere lit from the side - with smooth normals the raster shades it smoothly,
+// and without the fix the flat facets shadow themselves near the terminator (dark steps). The direct-light feature
+// (noise-free) is compared with the raster over the sphere: the fix brings it close.
+static void TestPathTracerTerminator() {
+    auto setMode = [](const char* m) {
+#ifdef _WIN32
+        _putenv_s("MACRO_PATH_TERMINATOR", m);
+#else
+        setenv("MACRO_PATH_TERMINATOR", m, 1);
+#endif
+    };
+    auto render = [&](bool trace, const char* mode) {
+        setMode(mode);
+        gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+        gfx3d::GfxScene3D scene;
+        scene.CreateMesh(1, MakeSphere(0.5f, 10, 6));
+        View3D v;
+        v.width = v.height = 48;
+        v.cameraPosition = {0, 0, 3};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Orthographic(-0.6f, 0.6f, -0.6f, 0.6f, 0.1f, 10);
+        v.ambientSky = v.ambientGround = Color::Black();
+        v.lights.push_back(Light3D::Sun({-1, -0.15f, -0.3f}, Color::White(), 1.0f, false));
+        v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
+        v.rayTracing.pathTrace = trace, v.rayTracing.pathBounces = 1, v.rayTracing.pathFeatures = trace;
+        Draw3D ball;
+        ball.mesh = MeshId{1}, ball.world = Mat4::Identity(), ball.material.baseColor = Color::White(), ball.material.roughness = 1;
+        v.draws = {ball};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(trace ? scene.PathFeature(2) : img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        const gfx::ImageData* d = r.Read(id);
+        return d ? d->rgba : std::vector<float>{};
+    };
+    const std::vector<float> raster = render(false, ""), fixed = render(true, ""), plain = render(true, "0");
+    setMode("");
+    CHECK(raster.size() == 48u * 48 * 4 && fixed.size() == raster.size() && plain.size() == raster.size());
+    if (raster.size() != 48u * 48 * 4 || fixed.size() != raster.size() || plain.size() != raster.size()) { return; }
+    auto error = [&](const std::vector<float>& a, int& dark) { // mean |difference| where the raster lights the sphere
+        double s = 0; int n = 0; dark = 0;
+        for (std::size_t i = 0; i < a.size(); i += 4) {
+            if (raster[i] < 0.03f) { continue; }
+            s += std::fabs(a[i] - raster[i]), ++n;
+            if (a[i] < 0.5f * raster[i]) { ++dark; } // (a pixel shadowed by its own facet)
+        }
+        return n ? s / n : 1.0;
+    };
+    int darkFixed = 0, darkPlain = 0;
+    const double eFixed = error(fixed, darkFixed), ePlain = error(plain, darkPlain);
+    std::printf("shadow terminator: mean error vs raster %.4f with the fix (%d self-shadowed pixels), %.4f without (%d)\n", eFixed, darkFixed, ePlain, darkPlain);
+    CHECK(darkPlain > 10 && darkFixed * 4 < darkPlain && eFixed < ePlain * 0.5);
+}
+
 static void TestPathTracer() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -7411,7 +7466,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); TestPathTracerSobol(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); TestPathTracerSobol(); TestPathTracerTerminator(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7510,6 +7565,7 @@ int main() {
     TestPathTracerLights();
     TestPathTracerTextures();
     TestPathTracerSobol();
+    TestPathTracerTerminator();
     TestLensEffects();
     TestToonShading();
     TestVrStationMeshes();

@@ -1374,11 +1374,11 @@ namespace {
 /// (d^2 + 1), smoothstep spot cones) and BRDF (GGX + Lambert, x pi), shadowed by a ray through the BVH (buffers 0, 1).
 /// `on` (0 / 1): lanes with no surface trace nothing. Shared by the path tracer and its feature images.
 /// A path-tracer hit's base colour: the triangle's factor (`base`) times its base colour texture, if it has one
-/// (word 3 of its 12 extra words; the textures are the kernel's inputs `firstTex`.. - bilinear, repeating).
+/// (word 3 of its 16 extra words; the textures are the kernel's inputs `firstTex`.. - bilinear, repeating).
 Expr PathAlbedoAt(KernelContext& k, int extra, int firstTex, int texCount, Expr tri, Expr bu, Expr bv, Expr base) {
     using namespace gfx;
     if (texCount == 0) { return base; }
-    const Expr at = IMul(tri, Bits(12));
+    const Expr at = IMul(tri, Bits(16));
     const Expr e0 = k.Load(extra, at), uv01 = k.Load(extra, IAdd(at, Bits(4))), uv2 = k.Load(extra, IAdd(at, Bits(8)));
     const Expr w0 = 1.0f - bu - bv;
     const Expr uv = Combine(uv01.x() * w0 + uv01.z() * bu + uv2.x() * bv, uv01.y() * w0 + uv01.w() * bu + uv2.y() * bv, Expr(0.0f), Expr(0.0f));
@@ -1435,7 +1435,22 @@ std::array<Expr, 4> SobolOwen4(Expr index, Expr seed) {
     return out;
 }
 
-Expr PathLightAt(KernelContext& k, int lights, Expr la, Expr p, Expr n, Expr v, Expr albedo, Expr metallic, Expr rough, Expr on) {
+/// Hanika's shadow terminator fix ("Hacking the shadow terminator", 2021): the shadow rays of a point on a flat
+/// triangle with smooth normals start from where the vertices' tangent planes put it (each vertex's plane lifts the
+/// point only where it is below it, blended by the barycentrics), so low-poly curves are not shadowed in facets.
+/// Returns the shift to add to the hit point. `flip` (+-1): the normals turned to face the ray.
+Expr TerminatorShift(KernelContext& k, int extra, int info, Expr tri, Expr bu, Expr bv, Expr flip) {
+    using namespace gfx;
+    const Expr ea = IMul(tri, Bits(16)), ia = IMul(tri, Bits(16));
+    const Expr w2 = k.Load(extra, IAdd(ea, Bits(8))), w3 = k.Load(extra, IAdd(ea, Bits(12)));
+    const Expr e1 = Combine(w2.z(), w2.w(), w3.x(), Expr(0.0f)), e2 = Combine(w3.y(), w3.z(), w3.w(), Expr(0.0f));
+    const Expr na = Xyz(k.Load(info, IAdd(ia, Bits(4)))) * flip, nb = Xyz(k.Load(info, IAdd(ia, Bits(8)))) * flip, nc = Xyz(k.Load(info, IAdd(ia, Bits(12)))) * flip;
+    const Expr fromA = e1 * bu + e2 * bv, fromB = fromA - e1, fromC = fromA - e2; // (the point minus each vertex)
+    const Expr da = Min(Dot3(fromA, na), Expr(0.0f)), db = Min(Dot3(fromB, nb), Expr(0.0f)), dc = Min(Dot3(fromC, nc), Expr(0.0f));
+    return -(na * (da * (1.0f - bu - bv)) + nb * (db * bu) + nc * (dc * bv));
+}
+
+Expr PathLightAt(KernelContext& k, int lights, Expr la, Expr p, Expr n, Expr v, Expr albedo, Expr metallic, Expr rough, Expr on, Expr shadowShift = Expr(0.0f)) {
     using namespace gfx;
     const Expr lp = k.Load(lights, la), ld = k.Load(lights, IAdd(la, Bits(4))), lc = k.Load(lights, IAdd(la, Bits(8))), lx = k.Load(lights, IAdd(la, Bits(12)));
     const Expr directional = Less(lp.w(), Expr(0.5f)), spot = Less(Expr(1.5f), lp.w());
@@ -1446,7 +1461,7 @@ Expr PathLightAt(KernelContext& k, int lights, Expr la, Expr p, Expr n, Expr v, 
     const Expr t0 = Saturate((Dot3(-l, Combine(ld.x(), ld.y(), ld.z(), Expr(0.0f))) - lx.x()) / Max(lc.w() - lx.x(), Expr(1e-4f)));
     const Expr fall = Select(directional - 0.5f, Expr(1.0f), window * window / (dist2 + 1.0f) * Select(spot - 0.5f, t0 * t0 * (3.0f - 2.0f * t0), Expr(1.0f)));
     const Expr ndl = Max(Dot3(n, l), Expr(0.0f));
-    const Expr shadowOrigin = Select(on * ndl * fall - 1e-9f, p, Combine(1e9f, 1e9f, 1e9f, 0.0f));
+    const Expr shadowOrigin = Select(on * ndl * fall - 1e-9f, p + shadowShift, Combine(1e9f, 1e9f, 1e9f, 0.0f));
     const Expr shadow = RtTrace(k, 0, 1, shadowOrigin, l, 1000.0f, true, 1024);
     const Expr blocked = Less(Expr(-0.5f), shadow.y()) * Less(shadow.x(), Select(directional - 0.5f, Expr(1000.0f), dist - 2e-3f)); // (not past the light)
     const Expr lit = (1.0f - blocked) * on * ndl * fall;
@@ -2167,13 +2182,14 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                     const Vec3 e = item.d->material.emissive; // (the path tracer: light the surface gives off, as the raster's)
                     float uv[6] = {};
                     if (texIndex >= 0.0f) { for (int k = 0; k < 3; ++k) { const float* q = corner(t, k); uv[k * 2] = q[10], uv[k * 2 + 1] = q[11]; } }
-                    for (float x : {e.x, e.y, e.z, texIndex, uv[0], uv[1], uv[2], uv[3], uv[4], uv[5], 0.0f, 0.0f}) { m_rt.emissive.push_back(std::bit_cast<std::uint32_t>(x)); }
+                    const Vec3 e1 = p[1] - p[0], e2 = p[2] - p[0]; // (the edges: the shadow terminator offset)
+                    for (float x : {e.x, e.y, e.z, texIndex, uv[0], uv[1], uv[2], uv[3], uv[4], uv[5], e1.x, e1.y, e1.z, e2.x, e2.y, e2.z}) { m_rt.emissive.push_back(std::bit_cast<std::uint32_t>(x)); }
                 }
             }
             m_rt.scene = gfx::RtScene::Build(positions);
             m_rt.hash = hash, m_rt.builtFrame = m_frameCount, ++m_rt.version;
             if (m_rt.info.empty()) { m_rt.info.assign(8, 0); }
-            if (m_rt.emissive.empty()) { m_rt.emissive.assign(12, 0); }
+            if (m_rt.emissive.empty()) { m_rt.emissive.assign(16, 0); }
         }
         if (m_rt.scene.nodeCount > 0) {
             rtBuffers = gfx::RtUpload(f, "3D rt " + std::to_string(view.target.value), m_rt.scene, m_rt.version);
@@ -2945,13 +2961,15 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         const int texCount = int(m_rt.textures.size());
         const char* randomMode = std::getenv("MACRO_PATH_RANDOM");
         const bool sobol = !(randomMode && std::string_view(randomMode) == "hash");
+        const char* terminatorMode = std::getenv("MACRO_PATH_TERMINATOR"); // (0: no shadow terminator fix - comparisons)
+        const bool terminator = !(terminatorMode && std::string_view(terminatorMode) == "0");
         const std::string tagRt = std::to_string(view.target.value);
         const gfx::StorageBuffer rtBufs[] = {rtBuffers.nodes, rtBuffers.triangles, rtInfo,
                                              f.Storage("3D rt emissive " + tagRt, std::uint32_t(m_rt.emissive.size()), m_rt.emissive, m_rt.version),
                                              f.Storage("3D path lights " + tagRt, std::uint32_t(ps.lights.size()), ps.lights, h)};
         const bool hw = f.HardwareRayQuery();
-        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value) + " t" + std::to_string(texCount) + (sobol ? "" : " hash"), inputs, rtBufs, d,
-                          [pu, trace, bounces, hw, lightCount, texCount, sobol](KernelContext& k) {
+        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value) + " t" + std::to_string(texCount) + (sobol ? "" : " hash") + (terminator ? "" : " noterm"), inputs, rtBufs, d,
+                          [pu, trace, bounces, hw, lightCount, texCount, sobol, terminator](KernelContext& k) {
             using namespace macro::gfx; // (the integer ops of the random hash)
             k.SetHardwareRayQuery(hw);
             std::array<Expr, 10> u;
@@ -3003,16 +3021,18 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 const Expr albedo = PathAlbedoAt(k, 3, 1, texCount, gfx::ToInt(Max(hit.y(), Expr(0.0f))), bu, bv, k.Load(2, at));
                 Expr n = Normalize3(Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(4)))) * (1.0f - bu - bv) + Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(8)))) * bu +
                                     Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(12)))) * bv);
-                n = n * Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f)); // facing the ray
+                const Expr flip = Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f));
+                n = n * flip; // facing the ray
                 const Expr p = Combine(o.x(), o.y(), o.z(), Expr(0.0f)) + dir * hit.x() + n * 1e-3f;
+                const Expr shift = terminator ? TerminatorShift(k, 3, 2, gfx::ToInt(Max(hit.y(), Expr(0.0f))), bu, bv, flip) : Expr(0.0f);
                 const Expr metallic = k.Load(2, gfx::IAdd(at, gfx::Bits(7))).x(), rough = k.Load(2, gfx::IAdd(at, gfx::Bits(11))).x();
                 const Expr pSpec = metallic * 0.96f + 0.04f;
-                const Expr emission = k.Load(3, gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(12)));
+                const Expr emission = k.Load(3, gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(16)));
                 radiance = radiance + through * Combine(emission.x(), emission.y(), emission.z(), Expr(0.0f)) * hitNow; // emissive surfaces
                 if (lightCount > 0) { // one light, picked uniformly (weight: the count), with a shadow ray - the raster's falloff
                     const Expr li = Min(Floor(pick(40 + std::uint32_t(b), std::size_t(b) + 1, 3) * float(lightCount)), Expr(float(lightCount - 1)));
                     const Expr la = gfx::IMul(gfx::ToInt(li), gfx::Bits(16));
-                    radiance = radiance + through * PathLightAt(k, 4, la, p, n, -dir, albedo, metallic, rough, hitNow) * float(lightCount);
+                    radiance = radiance + through * PathLightAt(k, 4, la, p, n, -dir, albedo, metallic, rough, hitNow, shift) * float(lightCount);
                 }
                 // the next bounce: diffuse (cosine-weighted: the cosine and 1/pi cancel against the pdf, throughput x
                 // albedo) or, with probability mix(0.04, 1, metallic), a glossy reflection (throughput x the specular
@@ -3049,8 +3069,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             const int featureLights = std::min(lightCount, 16);
             for (int which = 0; which < 3; ++which) {
                 const std::span<const Image> textures(inputs.data() + 1, inputs.size() - 1);
-                m_pathFeatures[std::size_t(which)] = f.Kernel("3D path features " + std::to_string(which) + " " + tagRt + " t" + std::to_string(texCount), textures, rtBufs, d,
-                                                              [pu, hw, which, featureLights, texCount](KernelContext& k) {
+                m_pathFeatures[std::size_t(which)] = f.Kernel("3D path features " + std::to_string(which) + " " + tagRt + " t" + std::to_string(texCount) + (terminator ? "" : " noterm"), textures, rtBufs, d,
+                                                              [pu, hw, which, featureLights, texCount, terminator](KernelContext& k) {
                     using namespace macro::gfx;
                     k.SetHardwareRayQuery(hw);
                     std::array<Expr, 10> u;
@@ -3074,12 +3094,14 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                     if (which == 0) { return Combine(albedo.x(), albedo.y(), albedo.z(), rough); }
                     const Expr bu = hit.z(), bv = hit.w();
                     Expr n = Normalize3(Xyz(k.Load(2, IAdd(at, Bits(4)))) * (1.0f - bu - bv) + Xyz(k.Load(2, IAdd(at, Bits(8)))) * bu + Xyz(k.Load(2, IAdd(at, Bits(12)))) * bv);
-                    n = n * Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f)) * on;
+                    const Expr flip = Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f));
+                    n = n * flip * on;
                     if (which == 1) { return Combine(n.x(), n.y(), n.z(), hit.x() * on); }
                     const Expr p = o + dir * hit.x() + n * 1e-3f;
-                    const Expr emission = k.Load(3, IMul(tri, Bits(12)));
+                    const Expr emission = k.Load(3, IMul(tri, Bits(16)));
+                    const Expr shift = terminator ? TerminatorShift(k, 3, 2, tri, bu, bv, flip) : Expr(0.0f);
                     Expr direct = Combine(emission.x(), emission.y(), emission.z(), Expr(0.0f)) * on; // (emission)
-                    for (int li = 0; li < featureLights; ++li) { direct = direct + PathLightAt(k, 4, Bits(std::uint32_t(li * 16)), p, n, -dir, albedo, metallic, rough, on); }
+                    for (int li = 0; li < featureLights; ++li) { direct = direct + PathLightAt(k, 4, Bits(std::uint32_t(li * 16)), p, n, -dir, albedo, metallic, rough, on, shift); }
                     return Combine(direct.x(), direct.y(), direct.z(), metallic);
                 });
             }
