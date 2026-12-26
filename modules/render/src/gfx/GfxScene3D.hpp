@@ -130,7 +130,11 @@ private:
     RtCache m_rt; ///< the ray-traced view's BVH (RayTracingSettings)
     struct PathState { std::uint64_t hash = 0; std::uint32_t samples = 0; std::vector<std::uint32_t> lights; }; // (lights: the frame's light buffer - Storage keeps no copy)
     std::map<std::uint32_t, PathState> m_paths; ///< per render target: path-traced accumulation (RayTracingSettings::pathTrace)
+    std::array<gfx::Image, 3> m_pathFeatures{}; ///< this frame's RayTracingSettings::pathFeatures images (invalid: none)
 public:
+    /// This frame's path-tracer feature image `i` (0 albedo + roughness, 1 normal + distance, 2 direct light + metallic;
+    /// RayTracingSettings::pathFeatures); invalid when none were made. Valid until the frame ends.
+    gfx::Image PathFeature(std::size_t i) const { return i < m_pathFeatures.size() ? m_pathFeatures[i] : gfx::Image{}; }
     /// Frames accumulated in a target's path-traced image (0: none yet / restarted).
     std::uint32_t PathSamples(std::uint32_t target) const { const auto it = m_paths.find(target); return it == m_paths.end() ? 0 : it->second.samples; }
 private:

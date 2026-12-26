@@ -1366,6 +1366,41 @@ Expr ApplyLut(KernelContext& k, int slot, int n, Expr linear, Expr strength) {
 
 } // namespace
 
+namespace {
+
+/// The light the path-tracer light buffer's light at word `la` (16 words: position, type; direction, range; colour,
+/// inner cos; outer cos) reflects at `p` (normal `n`, towards the viewer `v`): the raster's falloff (window^2 /
+/// (d^2 + 1), smoothstep spot cones) and BRDF (GGX + Lambert, x pi), shadowed by a ray through the BVH (buffers 0, 1).
+/// `on` (0 / 1): lanes with no surface trace nothing. Shared by the path tracer and its feature images.
+Expr PathLightAt(KernelContext& k, int lights, Expr la, Expr p, Expr n, Expr v, Expr albedo, Expr metallic, Expr rough, Expr on) {
+    using namespace gfx;
+    const Expr lp = k.Load(lights, la), ld = k.Load(lights, IAdd(la, Bits(4))), lc = k.Load(lights, IAdd(la, Bits(8))), lx = k.Load(lights, IAdd(la, Bits(12)));
+    const Expr directional = Less(lp.w(), Expr(0.5f)), spot = Less(Expr(1.5f), lp.w());
+    const Expr toL = Combine(lp.x(), lp.y(), lp.z(), Expr(0.0f)) - p;
+    const Expr dist2 = Max(Dot3(toL, toL), Expr(1e-8f)), dist = Sqrt(dist2);
+    const Expr l = Select(directional - 0.5f, Combine(-ld.x(), -ld.y(), -ld.z(), Expr(0.0f)), toL * (1.0f / dist));
+    const Expr r = dist / ld.w(), window = Saturate(1.0f - r * r * r * r);
+    const Expr t0 = Saturate((Dot3(-l, Combine(ld.x(), ld.y(), ld.z(), Expr(0.0f))) - lx.x()) / Max(lc.w() - lx.x(), Expr(1e-4f)));
+    const Expr fall = Select(directional - 0.5f, Expr(1.0f), window * window / (dist2 + 1.0f) * Select(spot - 0.5f, t0 * t0 * (3.0f - 2.0f * t0), Expr(1.0f)));
+    const Expr ndl = Max(Dot3(n, l), Expr(0.0f));
+    const Expr shadowOrigin = Select(on * ndl * fall - 1e-9f, p, Combine(1e9f, 1e9f, 1e9f, 0.0f));
+    const Expr shadow = RtTrace(k, 0, 1, shadowOrigin, l, 1000.0f, true, 1024);
+    const Expr blocked = Less(Expr(-0.5f), shadow.y()) * Less(shadow.x(), Select(directional - 0.5f, Expr(1000.0f), dist - 2e-3f)); // (not past the light)
+    const Expr lit = (1.0f - blocked) * on * ndl * fall;
+    const Expr rr = Clamp(rough, Expr(0.045f), Expr(1.0f)), a2 = rr * rr * rr * rr, kk = (rr + 1.0f) * (rr + 1.0f) / 8.0f;
+    const Expr hv = Normalize3(l + v);
+    const Expr nv = Max(Dot3(n, v), Expr(1e-4f)), nh = Max(Dot3(n, hv), Expr(0.0f)), vh = Max(Dot3(v, hv), Expr(0.0f));
+    const Expr den = nh * nh * (a2 - 1.0f) + 1.0f;
+    const Expr base = Combine(albedo.x(), albedo.y(), albedo.z(), Expr(0.0f));
+    const Expr f0 = Mix(Expr(0.04f), base, metallic);
+    const Expr fres = f0 + (1.0f - f0) * Pow(1.0f - vh, Expr(5.0f));
+    const Expr spec = a2 / (den * den) / ((ndl * (1.0f - kk) + kk) * (nv * (1.0f - kk) + kk) * 4.0f); // (D x pi x V)
+    const Expr brdf = (1.0f - fres) * base * (1.0f - metallic) + fres * spec;
+    return brdf * Combine(lc.x(), lc.y(), lc.z(), Expr(0.0f)) * lit;
+}
+
+} // namespace
+
 Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture) {
     ++m_frame;
     m_passes = 0;
@@ -2798,6 +2833,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         colour = gfx::DrawParticles(f, buffer, pd.settings, colour, depthName, viewProj, right, up, true);
     }
     // Path tracing: the lit image replaced by a progressive path-traced one (reference mode)
+    m_pathFeatures = {};
     if (rts.pathTrace && m_rt.scene.nodeCount > 0 && rtInfo.IsValid()) {
         const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
         const gfx::ImageDesc d{W, H, gfx::Format::RGBA32F};
@@ -2889,30 +2925,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 if (lightCount > 0) { // one light, picked uniformly (weight: the count), with a shadow ray - the raster's falloff
                     const Expr li = Min(Floor(rnd(40 + std::uint32_t(b)) * float(lightCount)), Expr(float(lightCount - 1)));
                     const Expr la = gfx::IMul(gfx::ToInt(li), gfx::Bits(16));
-                    const Expr lp = k.Load(4, la), ld = k.Load(4, gfx::IAdd(la, gfx::Bits(4))), lc = k.Load(4, gfx::IAdd(la, gfx::Bits(8))), lx = k.Load(4, gfx::IAdd(la, gfx::Bits(12)));
-                    const Expr directional = Less(lp.w(), Expr(0.5f)), spot = Less(Expr(1.5f), lp.w());
-                    const Expr toL = Combine(lp.x(), lp.y(), lp.z(), 0.0f) - p;
-                    const Expr dist2 = Max(Dot3(toL, toL), Expr(1e-8f)), dist = Sqrt(dist2);
-                    const Expr l = Select(directional - 0.5f, Combine(-ld.x(), -ld.y(), -ld.z(), 0.0f), toL * (1.0f / dist));
-                    const Expr r = dist / ld.w(), window = Saturate(1.0f - r * r * r * r);
-                    const Expr t0 = Saturate((Dot3(-l, Combine(ld.x(), ld.y(), ld.z(), 0.0f)) - lx.x()) / Max(lc.w() - lx.x(), Expr(1e-4f)));
-                    const Expr fall = Select(directional - 0.5f, Expr(1.0f), window * window / (dist2 + 1.0f) * Select(spot - 0.5f, t0 * t0 * (3.0f - 2.0f * t0), Expr(1.0f)));
-                    const Expr ndl = Max(Dot3(n, l), Expr(0.0f));
-                    const Expr shadowOrigin = Select(hitNow * ndl * fall - 1e-9f, p, Combine(1e9f, 1e9f, 1e9f, 0.0f));
-                    const Expr shadow = gfx::RtTrace(k, 0, 1, shadowOrigin, l, 1000.0f, true, 1024);
-                    const Expr blocked = Less(Expr(-0.5f), shadow.y()) * Less(shadow.x(), Select(directional - 0.5f, Expr(1000.0f), dist - 2e-3f)); // (not past the light)
-                    const Expr lit = (1.0f - blocked) * hitNow * ndl * fall * float(lightCount);
-                    // the raster's BRDF (GGX + Lambert, x pi: the engine's convention) - the lights are never hit by a
-                    // bounce, so the whole of their reflection comes from here, highlights included
-                    const Expr rr = Clamp(rough, Expr(0.045f), Expr(1.0f)), a2 = rr * rr * rr * rr, kk = (rr + 1.0f) * (rr + 1.0f) / 8.0f;
-                    const Expr v = -dir, hv = Normalize3(l + v);
-                    const Expr nv = Max(Dot3(n, v), Expr(1e-4f)), nh = Max(Dot3(n, hv), Expr(0.0f)), vh = Max(Dot3(v, hv), Expr(0.0f));
-                    const Expr den = nh * nh * (a2 - 1.0f) + 1.0f;
-                    const Expr f0 = Mix(Expr(0.04f), Combine(albedo.x(), albedo.y(), albedo.z(), 0.0f), metallic);
-                    const Expr fres = f0 + (1.0f - f0) * Pow(1.0f - vh, Expr(5.0f));
-                    const Expr spec = a2 / (den * den) / ((ndl * (1.0f - kk) + kk) * (nv * (1.0f - kk) + kk) * 4.0f); // (D x pi x V)
-                    const Expr brdf = (1.0f - fres) * Combine(albedo.x(), albedo.y(), albedo.z(), 0.0f) * (1.0f - metallic) + fres * spec;
-                    radiance = radiance + through * brdf * Combine(lc.x(), lc.y(), lc.z(), 0.0f) * lit;
+                    radiance = radiance + through * PathLightAt(k, 4, la, p, n, -dir, albedo, metallic, rough, hitNow) * float(lightCount);
                 }
                 // the next bounce: diffuse (cosine-weighted: the cosine and 1/pi cancel against the pdf, throughput x
                 // albedo) or, with probability mix(0.04, 1, metallic), a glossy reflection (throughput x the specular
@@ -2945,6 +2958,42 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         });
         f.StoreHistory(histName, colour);
         if (trace) { ++ps.samples; }
+        if (rts.pathFeatures) { // noise-free features from a ray through each pixel's centre
+            const int featureLights = std::min(lightCount, 16);
+            for (int which = 0; which < 3; ++which) {
+                m_pathFeatures[std::size_t(which)] = f.Kernel("3D path features " + std::to_string(which) + " " + tagRt, {}, rtBufs, d, [pu, hw, which, featureLights](KernelContext& k) {
+                    using namespace macro::gfx;
+                    k.SetHardwareRayQuery(hw);
+                    std::array<Expr, 10> u;
+                    for (std::size_t i = 0; i < u.size(); ++i) { u[i] = k.Uniform(pu[i]); }
+                    const Expr px = k.Pixel();
+                    const Expr sx = px.x() / u[9].z() * 2.0f - 1.0f, sy = 1.0f - px.y() / u[9].w() * 2.0f;
+                    auto unproject = [&](float z) {
+                        const Expr clip = Combine(sx, sy, Expr(z), Expr(1.0f));
+                        const Expr wp = Combine(Dot4(u[0], clip), Dot4(u[1], clip), Dot4(u[2], clip), Dot4(u[3], clip));
+                        return Combine(wp.x() / wp.w(), wp.y() / wp.w(), wp.z() / wp.w(), Expr(0.0f));
+                    };
+                    const Expr nearP = unproject(0.25f), dir = Normalize3(unproject(0.75f) - nearP);
+                    const Expr camAt = Combine(u[4].x(), u[4].y(), u[4].z(), Expr(0.0f));
+                    const Expr o = nearP + dir * Dot3(camAt - nearP, dir);
+                    const Expr hit = RtTrace(k, 0, 1, o, dir, 1000.0f, false, 1024);
+                    const Expr on = Less(Expr(-0.5f), hit.y());
+                    const Expr tri = ToInt(Max(hit.y(), Expr(0.0f)));
+                    const Expr at = IMul(tri, Bits(16));
+                    const Expr albedo = k.Load(2, at) * on;
+                    const Expr metallic = k.Load(2, IAdd(at, Bits(7))).x() * on, rough = k.Load(2, IAdd(at, Bits(11))).x() * on;
+                    if (which == 0) { return Combine(albedo.x(), albedo.y(), albedo.z(), rough); }
+                    const Expr bu = hit.z(), bv = hit.w();
+                    Expr n = Normalize3(Xyz(k.Load(2, IAdd(at, Bits(4)))) * (1.0f - bu - bv) + Xyz(k.Load(2, IAdd(at, Bits(8)))) * bu + Xyz(k.Load(2, IAdd(at, Bits(12)))) * bv);
+                    n = n * Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f)) * on;
+                    if (which == 1) { return Combine(n.x(), n.y(), n.z(), hit.x() * on); }
+                    const Expr p = o + dir * hit.x() + n * 1e-3f;
+                    Expr direct = k.Load(3, IMul(tri, Bits(4))) * on; // (emission)
+                    for (int li = 0; li < featureLights; ++li) { direct = direct + PathLightAt(k, 4, Bits(std::uint32_t(li * 16)), p, n, -dir, albedo, metallic, rough, on); }
+                    return Combine(direct.x(), direct.y(), direct.z(), metallic);
+                });
+            }
+        }
     }
     // Post anti-aliasing on the lit view (SMAA by default).
     if (ssrHistory.IsValid()) { f.StoreHistory(ssrHistoryName, colour); }

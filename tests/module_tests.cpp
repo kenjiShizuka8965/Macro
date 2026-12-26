@@ -2650,6 +2650,7 @@ static void TestPathTracerLights() {
     gfx3d::GfxScene3D scene;
     scene.CreateMesh(1, MakePlane({10, 10}));
     scene.CreateMesh(2, MakeBox({1, 0.05f, 1}));
+    std::array<std::vector<float>, 3> features;
     auto run = [&](bool lamp, bool panel, bool trace = true) {
         std::vector<float> px;
         for (int i = 0; i < 48; ++i) {
@@ -2661,6 +2662,7 @@ static void TestPathTracerLights() {
             if (lamp) { v.lights.push_back(Light3D::Point({-2, 2, 0}, Color::White(), 3.0f, 20.0f)); }
             v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
             v.rayTracing.pathTrace = trace, v.rayTracing.pathBounces = panel ? 2 : 1;
+            v.rayTracing.pathFeatures = trace && lamp && i == 47;
             Draw3D floor;
             floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color::White(), floor.material.roughness = 1;
             v.draws = {floor};
@@ -2672,10 +2674,16 @@ static void TestPathTracerLights() {
             gfx::FrameBuilder& f = r.BeginFrame();
             const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
             const gfx::ReadbackId id = f.Readback(img);
+            std::array<gfx::ReadbackId, 3> fid{};
+            const bool wantFeatures = v.rayTracing.pathFeatures && scene.PathFeature(0).IsValid();
+            if (wantFeatures) { for (std::size_t j = 0; j < 3; ++j) { fid[j] = f.Readback(scene.PathFeature(j)); } }
             f.Present(img);
             r.EndFrame();
             scene.EndFrame();
             if (const gfx::ImageData* d = r.Read(id)) { px = d->rgba; }
+            if (wantFeatures) {
+                for (std::size_t j = 0; j < 3; ++j) { if (const gfx::ImageData* d = r.Read(fid[j])) { features[j] = d->rgba; } }
+            }
         }
         return px;
     };
@@ -2694,6 +2702,19 @@ static void TestPathTracerLights() {
     std::printf("path tracer lights: floor under a point light %.3f (raster %.3f), 2 m aside %.3f (raster %.3f); under an emissive panel %.3f, far %.3f\n",
                 under, rUnder, aside, rAside, underPanel, farFromPanel);
     CHECK(rUnder > 0.3f && rUnder < 0.95f && std::fabs(under - rUnder) < 0.06f * rUnder && std::fabs(aside - rAside) < 0.08f * rAside);
+    // the feature images: the floor's albedo 1 / roughness 1, normal up at 20 m, and the direct light - noise-free -
+    // as the raster draws the floor (one bounce, no sky: that is all of it)
+    bool haveFeatures = true;
+    for (const auto& fv : features) { haveFeatures = haveFeatures && fv.size() == lit.size(); }
+    CHECK(haveFeatures);
+    if (haveFeatures) {
+        const std::size_t c = (std::size_t(20) * 40 + 12) * 4; // (the pixel under the lamp)
+        const float fUnder = at(features[2], -2, 0), fAside = at(features[2], 0, 0);
+        std::printf("path features: albedo %.2f rough %.2f, normal (%.2f %.2f %.2f) at %.2f m, direct under %.3f aside %.3f\n", features[0][c], features[0][c + 3],
+                    features[1][c], features[1][c + 1], features[1][c + 2], features[1][c + 3], fUnder, fAside);
+        CHECK(std::fabs(features[0][c] - 1) < 0.01f && std::fabs(features[0][c + 3] - 1) < 0.01f && features[1][c + 1] > 0.99f && std::fabs(features[1][c + 3] - 20) < 0.05f);
+        CHECK(std::fabs(fUnder - rUnder) < 0.03f * rUnder && std::fabs(fAside - rAside) < 0.03f * rAside);
+    }
     CHECK(underPanel > 0.2f && underPanel > 4.0f * farFromPanel);
 }
 

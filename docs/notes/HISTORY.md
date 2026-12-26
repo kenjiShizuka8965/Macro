@@ -2589,3 +2589,11 @@
   Now: direction from two unprojected depths, origin where that line passes the camera.
 - TestPathTracerLights (MACRO_MODULE_TEST=path): floor under a point light 0.560 vs raster 0.561, aside 0.210 vs 0.210;
   emissive panel lights the floor under it.
+
+## 2026-12-26 13:36 — path tracer feature images (neural renderer training data)
+- RayTracingSettings::pathFeatures (added at the end; cache epoch bumped): three RGBA32F images from a noise-free ray per
+  pixel centre: 0 albedo+roughness, 1 world normal+hit distance, 2 direct light from up to 16 lights (shadowed) + emission,
+  metallic. GfxScene3D::PathFeature(i) returns them for the current frame.
+- The per-light shading is one helper, PathLightAt, used by both the path tracer's next-event estimation and the features.
+- Test: features match the floor (albedo 1, rough 1, normal up, 20 m) and direct light = raster (0.562 vs 0.561, 0.210 vs 0.210).
+  All suites, lint, web build + browser tests pass.

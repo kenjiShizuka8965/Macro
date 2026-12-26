@@ -191,6 +191,11 @@ struct RayTracingSettings {
     int pathMaxSamples = 4096; ///< stop tracing once this many frames are in (the image is then just shown)
     std::uint32_t maxTriangles = 150000; ///< nearest draws first; farther ones are left out of the BVH
     int rebuildFrames = 10;             ///< a changed scene rebuilds the BVH at most this often (moving objects lag)
+    /// With pathTrace: per-pixel feature images from a noise-free ray through each pixel's centre (neural renderer
+    /// training data, denoiser guides) - 0: albedo rgb, roughness; 1: world normal xyz, hit distance (0: sky);
+    /// 2: direct light from every light (shadowed, the raster's falloff and BRDF) + emission, metallic.
+    /// Read them with GfxScene3D::PathFeature in the same frame. At most 16 lights are summed.
+    bool pathFeatures = false;
 };
 
 /// A projected decal (gfx renderer): a picture pressed onto whatever opaque surface lies inside a box - bullet
