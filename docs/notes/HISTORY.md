@@ -2517,3 +2517,13 @@
 - xtx-win other reds: module test realServer.Listen x3 fail in the parallel run, pass alone (port contention);
   chat-web as before. Wine here: core tests pass with LANG=C.UTF-8 (without it, Unicode file names fail - noted
   in MEMORY); TestDependencyBarriers now checks the backend it got (wine has no Vulkan: software).
+
+## 2026-12-26 07:50 - tried and dropped: temporal direction jitter for the radiance sweep
+- Four direction sets (S6 turned 8 / 12 degrees, octants kept) cycled per frame and averaged. Measured on a 4 m half
+  ring round a light: ripple (std/mean) 0.138 without, 0.174 with - worse. The ring's dips sit at the grid
+  diagonals: the ripple is mostly the upwind scheme's anisotropy (more numerical diffusion along diagonals), not
+  classic ray effects, and turned sets break the symmetry and lose a little light. Reverted. Better next ideas:
+  a less diffusive step (second-order / diamond difference with fix-up) or more directions (S8: 80).
+- CI 10k-light timing (ops fx.radiance.sweep, 64x16x64, 48 dirs, 1 bounce): xtx-win 1.37 ms, m5-air 1.85 ms
+  (26 mJ), macmini 4.41 ms (63 mJ). xtx-linux has not reported since 24 Dec (machine offline?).
+- Windows cross build + wine: core tests pass (LANG=C.UTF-8), gfx tests pass (software; wine has no Vulkan).

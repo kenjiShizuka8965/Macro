@@ -26,6 +26,9 @@
       6 OIT per-pixel lists DONE (2026-12-26; lab3d key 5 knot demo done); Metal OIT imageblocks + raster order groups; 7 interlock OIT DONE 26 Dec (Vulkan + Metal ROG; local_read resolve not done) (interlock IS exposed on both
       xtx drivers); 8 WebGPU subgroups DONE 26 Dec (timestamps were in; f16 waits for a user); 9 async compute; 10 BC7 DONE 26 Dec on Vulkan + KTX2 (todo: Metal ASTC/BC7, WebGPU bc, encode PNG at pack time).
       Also: refresh GpuInterface.md (lags the code), timeline semaphores, VRS opt-in, MetalFX.
+- Leftovers status 26 Dec 07:50: OIT demo DONE (lab3d key 5), Windows build + wine DONE, xtx-win checked (fuzz fixed,
+  BC7 crash fixed; Listen port flake + chat-web remain), 10k-light timing DONE (1.4-4.4 ms GPU), ray effects: jitter
+  tried and dropped (scheme anisotropy: try diamond difference or S8), GPU light injection: open.
 - ORDER (user, 26 Dec 03:45): GLM top ten -> five leftovers (lab3d OIT demo, Windows cross build, xtx-win check,
   10k-light CI timing, sweep ray effects / GPU injection) -> glim read -> own path tracer + lightmap baker with glim's
   ideas -> neural renderer. Decisions: neural renderer = per-pixel G-buffer features (depth, normals, albedo, light
