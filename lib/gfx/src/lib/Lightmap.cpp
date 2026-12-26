@@ -22,7 +22,7 @@ std::uint32_t Spread(std::uint32_t v) { // Morton: the bits of v with a zero bet
     return v;
 }
 
-struct Texel { std::uint32_t index; Vec3 p, n; };
+struct Texel { std::uint32_t index; Vec3 p, n; std::uint32_t tri = 0; float w0 = 1, w1 = 0, w2 = 0; };
 
 /// Texel centres inside each triangle (UV space), then texels within half a texel of an edge not taken yet (their
 /// point clamped onto the triangle). Morton-ordered.
@@ -63,7 +63,7 @@ std::vector<Texel> FindTexels(const LightmapScene& s, std::uint32_t R) {
                         w0 /= sum, w1 /= sum, w2 /= sum;
                     }
                     Texel tx;
-                    tx.index = std::uint32_t(at);
+                    tx.index = std::uint32_t(at), tx.tri = std::uint32_t(t), tx.w0 = w0, tx.w1 = w1, tx.w2 = w2;
                     tx.p = s.positions[i0] * w0 + s.positions[i1] * w1 + s.positions[i2] * w2;
                     const Vec3 n = (i2 < s.normals.size() ? s.normals[i0] * w0 + s.normals[i1] * w1 + s.normals[i2] * w2 : Vec3{});
                     tx.n = n.Length() > 1e-8f ? n.Normalized() : Cross(s.positions[i1] - s.positions[i0], s.positions[i2] - s.positions[i0]).Normalized();
@@ -116,6 +116,35 @@ Lightmap BakeLightmap(Renderer& renderer, const LightmapScene& scene, std::span<
         PutF(lightWords, l * kLightWords, {L.position.x, L.position.y, L.position.z, float(int(L.kind)), d.x, d.y, d.z, L.range, L.colour.x, L.colour.y, L.colour.z, L.spotCos,
                                            L.spotSoftCos, 0.0f, 0.0f, 0.0f});
     }
+    // The meta pass: each texel's albedo (its triangle's, times its texture at the texel's material UV) - the
+    // bounces read it where they land; w = 0 (no texel there): the triangle's own albedo
+    std::vector<std::uint32_t> albedoWords(std::size_t(R) * R * 4, 0);
+    for (const Texel& tx : texels) {
+        const std::uint32_t t = tx.tri;
+        Vec3 a = t < scene.albedo.size() ? scene.albedo[t] : Vec3{0.7f, 0.7f, 0.7f};
+        const int ti = t < scene.texture.size() ? scene.texture[t] : -1;
+        if (ti >= 0 && std::size_t(ti) < scene.textures.size()) {
+            const LightmapScene::Texture& tex = scene.textures[std::size_t(ti)];
+            const std::uint32_t i0 = scene.indices[t * 3], i1 = scene.indices[t * 3 + 1], i2 = scene.indices[t * 3 + 2];
+            auto muv = [&](std::uint32_t i) { return i < scene.materialUv.size() ? scene.materialUv[i] : Vec2{}; };
+            const Vec2 uv = muv(i0) * tx.w0 + muv(i1) * tx.w1 + muv(i2) * tx.w2;
+            if (tex.width && tex.height && tex.rgba.size() >= std::size_t(tex.width) * tex.height * 4) {
+                const float fx = (uv.x - std::floor(uv.x)) * float(tex.width) - 0.5f, fy = (uv.y - std::floor(uv.y)) * float(tex.height) - 0.5f;
+                const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+                const float ax = fx - float(x0), ay = fy - float(y0);
+                auto at = [&](int x, int y, int c) {
+                    x = ((x % int(tex.width)) + int(tex.width)) % int(tex.width), y = ((y % int(tex.height)) + int(tex.height)) % int(tex.height);
+                    return tex.rgba[(std::size_t(y) * tex.width + std::size_t(x)) * 4 + std::size_t(c)];
+                };
+                float c3[3];
+                for (int c = 0; c < 3; ++c) {
+                    c3[c] = (at(x0, y0, c) * (1 - ax) + at(x0 + 1, y0, c) * ax) * (1 - ay) + (at(x0, y0 + 1, c) * (1 - ax) + at(x0 + 1, y0 + 1, c) * ax) * ay;
+                }
+                a = Vec3{a.x * c3[0], a.y * c3[1], a.z * c3[2]};
+            }
+        }
+        PutF(albedoWords, std::size_t(tx.index) * 4, {a.x, a.y, a.z, 1.0f});
+    }
     std::vector<Vec3> all(scene.positions);
     const RtScene rt = RtScene::Build(all, scene.indices);
     static std::uint64_t bakes = 0;
@@ -123,10 +152,11 @@ Lightmap BakeLightmap(Renderer& renderer, const LightmapScene& scene, std::span<
     FrameBuilder& f = renderer.BeginFrame();
     const RtBuffers bvh = RtUpload(f, tag, rt, 1);
     const std::uint32_t mapWords = R * R * 4;
-    // 0 nodes, 1 triangles, 2 texels, 3 tris, 4 lights, 5 direct, 6 / 7 the lighting cache (ping-pong)
+    // 0 nodes, 1 triangles, 2 texels, 3 tris, 4 lights, 5 direct, 6 / 7 the lighting cache (ping-pong), 8 albedo per texel
     const StorageBuffer bufs[] = {bvh.nodes, bvh.triangles, f.Storage(tag + ".texels", n * kTexelWords, texelWords, 1), f.Storage(tag + ".tris", tris * kTriWords, triWords, 1),
                                   f.Storage(tag + ".lights", std::uint32_t(lightWords.size()), lightWords, 1), f.Storage(tag + ".direct", mapWords),
-                                  f.Storage(tag + ".cacheA", mapWords), f.Storage(tag + ".cacheB", mapWords)};
+                                  f.Storage(tag + ".cacheA", mapWords), f.Storage(tag + ".cacheB", mapWords),
+                                  f.Storage(tag + ".albedo", mapWords, albedoWords, 1)};
     const float bias = options.bias;
     const int lightCount = int(lights.size());
     auto texelAt = [n](KernelContext& k, Expr& p, Expr& nn, Expr& slot) { // this thread's texel (or a dropped store)
@@ -227,7 +257,8 @@ Lightmap BakeLightmap(Renderer& renderer, const LightmapScene& scene, std::span<
                 const Expr texel = IAdd(IMul(ToInt(Clamp(Floor(ty), Expr(0.0f), Expr(float(R - 1)))), Bits(R)), ToInt(Clamp(Floor(tx), Expr(0.0f), Expr(float(R - 1)))));
                 const Expr there = k.Load(from, IMul(texel, Bits(4u)));
                 const Expr front = Less(Dot3(dir, ng), Expr(0.0f));
-                const Expr bounced = albedo * there * front;
+                const Expr texelAlbedo = k.Load(8, IMul(texel, Bits(4u)));
+                const Expr bounced = Select(texelAlbedo.w() - 0.5f, texelAlbedo, albedo) * there * front;
                 const Expr add = Select(found, Combine(bounced.x(), bounced.y(), bounced.z(), 0.0f), Combine(sky.x, sky.y, sky.z, 0.0f));
                 return acc + add;
             });

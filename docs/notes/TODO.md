@@ -194,4 +194,4 @@
 - [ ] macmini coverage: model_viewer aborts (exit -6) on glTF NodePerformanceTest (job new since ed80e378).
 
 - [later, after neural renderer] Neural texture compression decoded at load (Synth-6K / NTC style: 2 latent grids + 2x64 MLP -> GPU BC7). Notes: docs/research/reports/2026-12-26-synth6k-notes.md. Also: pack material channels into 2 BC7 textures.
-- Baker: textured albedo for bounces (sample base colour textures in the bounce kernel like PathAlbedoAt).
+- [done 26 Dec] Baker: textured albedo for bounces (meta pass).

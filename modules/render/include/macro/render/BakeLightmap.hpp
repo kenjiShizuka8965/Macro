@@ -18,6 +18,9 @@ struct LightmapBakeMesh {
     MeshData* mesh = nullptr;          ///< rewritten: vertices split, lightmapUv set
     Mat4 world = Mat4::Identity();     ///< where it stands (it is drawn with this transform)
     Vec3 albedo{0.7f, 0.7f, 0.7f};     ///< linear, for the bounces (its material's base colour)
+    /// Its base colour texture for the bounces (optional): linear RGBA floats, width x height, at the vertices' uv.
+    const float* albedoTexels = nullptr;
+    std::uint32_t albedoWidth = 0, albedoHeight = 0;
 };
 struct LightmapBakeSettings {
     std::uint32_t resolution = 512, padding = 2;

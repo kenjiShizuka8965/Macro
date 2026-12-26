@@ -3971,6 +3971,55 @@ void TestLightmapLeaks() {
     CHECK(worstLeaky < 0.1f * open && worstFixed > 0.6f * open);
 }
 
+// The meta pass: a box on a floor whose texture is red, under a sun straight down. The box's sides get no direct
+// light, only what the floor bounces - red with the texture, grey (as the floor's factor) without it.
+void TestLightmapTextured() {
+    MeshData floor = MakePlane({4, 4}), box = MakeBox({1.0f, 1.0f, 1.0f});
+    lib::LightmapScene scene;
+    std::vector<int> faceTexture;
+    auto add = [&](const MeshData& m, Vec3 offset, int texture) {
+        const std::uint32_t base = std::uint32_t(scene.positions.size());
+        for (const Vertex3D& v : m.vertices) { scene.positions.push_back(v.position + offset), scene.normals.push_back(v.normal), scene.materialUv.push_back(v.uv); }
+        for (std::uint32_t i : m.indices) { scene.indices.push_back(base + i); }
+        faceTexture.insert(faceTexture.end(), m.indices.size() / 3, texture);
+    };
+    add(floor, {}, 0), add(box, {0, 0.5f, 0}, -1);
+    UnwrapOptions uo;
+    uo.resolution = 64;
+    const UnwrapResult u = Unwrap(scene.positions, scene.indices, uo);
+    CHECK(u.ok);
+    if (!u.ok) { return; }
+    lib::LightmapScene baked;
+    for (std::uint32_t v : u.vertexOf) { baked.positions.push_back(scene.positions[v]), baked.normals.push_back(scene.normals[v]), baked.materialUv.push_back(scene.materialUv[v]); }
+    baked.uv = u.uv, baked.indices = u.indices, baked.albedo.assign(baked.indices.size() / 3, Vec3{0.8f, 0.8f, 0.8f});
+    const lib::LightmapLight light{lib::LightmapLight::Kind::Directional, {}, Vec3{0, -1, 0}, {1, 1, 1}};
+    // the box's side faces: the mean irradiance at their triangles' centres
+    auto sides = [&](const lib::Lightmap& m) {
+        Vec3 sum{}; int n = 0;
+        for (std::size_t t = 0; t < baked.indices.size() / 3; ++t) {
+            const std::uint32_t a = baked.indices[t * 3], b = baked.indices[t * 3 + 1], c = baked.indices[t * 3 + 2];
+            const Vec3 ng = Cross(baked.positions[b] - baked.positions[a], baked.positions[c] - baked.positions[a]).Normalized();
+            const Vec3 centre = (baked.positions[a] + baked.positions[b] + baked.positions[c]) * (1.0f / 3.0f);
+            if (std::fabs(ng.y) > 0.1f || centre.y < 0.05f) { continue; } // (vertical faces above the floor: the box's sides)
+            const Vec2 uv = (baked.uv[a] + baked.uv[b] + baked.uv[c]) * (1.0f / 3.0f);
+            const float* px = &m.irradiance[(std::size_t(std::min(m.height - 1, std::uint32_t(uv.y * float(m.height)))) * m.width + std::min(m.width - 1, std::uint32_t(uv.x * float(m.width)))) * 4];
+            sum = sum + Vec3{px[0], px[1], px[2]}, ++n;
+        }
+        return n ? sum * (1.0f / float(n)) : Vec3{};
+    };
+    Renderer r(nullptr, {}, kGpu);
+    lib::LightmapOptions o;
+    o.resolution = 64, o.bounces = 1, o.rays = 64;
+    const lib::Lightmap grey = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    baked.texture = std::vector<int>(faceTexture.begin(), faceTexture.end());
+    baked.textures.push_back({2, 2, {1, 0.05f, 0.05f, 1, 1, 0.05f, 0.05f, 1, 1, 0.05f, 0.05f, 1, 1, 0.05f, 0.05f, 1}});
+    const lib::Lightmap red = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    const Vec3 g = sides(grey), rd = sides(red);
+    std::printf("lightmap meta pass: box sides lit by the floor's bounce - untextured (%.3f %.3f %.3f), red texture (%.3f %.3f %.3f)\n", g.x, g.y, g.z, rd.x, rd.y, rd.z);
+    CHECK(g.x > 0.02f && std::fabs(g.y - g.x) < 0.1f * g.x);                // grey bounce
+    CHECK(rd.x > 0.8f * g.x && rd.x < 1.4f * g.x && rd.y < 0.12f * rd.x);   // red bounce, about as bright in red
+}
+
 void TestFilteredTextures() {
     std::vector<std::uint32_t> grad(64 * 64), checker(64 * 64);
     for (std::uint32_t y = 0; y < 64; ++y) {
@@ -4593,6 +4642,7 @@ int main() {
     run("TestBc7Textures", &TestBc7Textures);
     run("TestLightmapBake", &TestLightmapBake);
     run("TestLightmapLeaks", &TestLightmapLeaks);
+    run("TestLightmapTextured", &TestLightmapTextured);
     run("TestStorageOutOfRange", &TestStorageOutOfRange);
     run("TestRadianceSweep", &TestRadianceSweep);
     run("TestRadianceBounce", &TestRadianceBounce);

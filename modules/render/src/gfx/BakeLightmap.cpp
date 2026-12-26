@@ -16,16 +16,25 @@ LightmapBakeResult BakeSceneLightmap(std::span<const LightmapBakeMesh> meshes, s
     std::vector<Vec3> positions, normals;
     std::vector<std::uint32_t> indices, faceStart{0};
     std::vector<Vec3> faceAlbedo;
+    std::vector<Vec2> materialUv;
+    std::vector<int> faceTexture;
+    gfx::lib::LightmapScene scene;
     std::vector<std::uint32_t> vertexStart;
     for (const LightmapBakeMesh& m : meshes) {
         vertexStart.push_back(std::uint32_t(positions.size()));
         if (m.mesh && m.mesh->topology == MeshData::Topology::Triangles) {
             const MeshData& d = *m.mesh;
             const std::uint32_t base = std::uint32_t(positions.size());
-            for (const Vertex3D& v : d.vertices) { positions.push_back(m.world.TransformPoint(v.position)), normals.push_back(m.world.TransformDirection(v.normal).Normalized()); }
+            for (const Vertex3D& v : d.vertices) { positions.push_back(m.world.TransformPoint(v.position)), normals.push_back(m.world.TransformDirection(v.normal).Normalized()), materialUv.push_back(v.uv); }
+            int texture = -1;
+            if (m.albedoTexels && m.albedoWidth && m.albedoHeight) {
+                texture = int(scene.textures.size());
+                scene.textures.push_back({m.albedoWidth, m.albedoHeight, std::vector<float>(m.albedoTexels, m.albedoTexels + std::size_t(m.albedoWidth) * m.albedoHeight * 4)});
+            }
             const std::size_t corners = d.indices.empty() ? d.vertices.size() / 3 * 3 : d.indices.size() / 3 * 3;
             for (std::size_t c = 0; c < corners; ++c) { indices.push_back(base + (d.indices.empty() ? std::uint32_t(c) : d.indices[c])); }
             faceAlbedo.insert(faceAlbedo.end(), corners / 3, m.albedo);
+            faceTexture.insert(faceTexture.end(), corners / 3, texture);
         }
         faceStart.push_back(std::uint32_t(indices.size() / 3));
     }
@@ -34,9 +43,8 @@ LightmapBakeResult BakeSceneLightmap(std::span<const LightmapBakeMesh> meshes, s
     const UnwrapResult u = Unwrap(positions, indices, uo);
     if (!u.ok) { return out; }
     // The bake, on the merged scene.
-    gfx::lib::LightmapScene scene;
-    scene.indices = u.indices, scene.uv = u.uv, scene.albedo = faceAlbedo;
-    for (std::uint32_t v : u.vertexOf) { scene.positions.push_back(positions[v]), scene.normals.push_back(normals[v]); }
+    scene.indices = u.indices, scene.uv = u.uv, scene.albedo = faceAlbedo, scene.texture = faceTexture;
+    for (std::uint32_t v : u.vertexOf) { scene.positions.push_back(positions[v]), scene.normals.push_back(normals[v]), scene.materialUv.push_back(materialUv[v]); }
     std::vector<gfx::lib::LightmapLight> baked;
     for (const Light3D& l : lights) {
         gfx::lib::LightmapLight b;

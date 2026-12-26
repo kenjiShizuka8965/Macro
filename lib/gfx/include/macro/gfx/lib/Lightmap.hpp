@@ -22,6 +22,12 @@ struct LightmapScene {
     std::vector<Vec2> uv;                 ///< per vertex: lightmap UV (0..1, Unwrap)
     std::vector<std::uint32_t> indices;   ///< triangle list
     std::vector<Vec3> albedo;             ///< per triangle (linear; empty: 0.7 grey)
+    /// Textured albedo (optional): the bounces see albedo x texture, baked per lightmap texel on the CPU (a "meta
+    /// pass"). Each texture: linear RGBA, sampled bilinear and repeating at the vertices' material UVs.
+    struct Texture { std::uint32_t width = 0, height = 0; std::vector<float> rgba; };
+    std::vector<Vec2> materialUv;         ///< per vertex (texture coordinates)
+    std::vector<int> texture;             ///< per triangle: index into textures (-1 / missing: untextured)
+    std::vector<Texture> textures;
 };
 
 struct LightmapLight {

@@ -2622,3 +2622,10 @@
   16 words (+ edges e1, e2). Used by the path tracer and the direct-light feature. MACRO_PATH_TERMINATOR=0 disables.
 - TestPathTracerTerminator: 10x6 sphere lit from the side, direct feature vs smooth raster: 0 self-shadowed pixels with
   the fix vs 39 without; mean error 0.0004 vs 0.0059.
+
+## 2026-12-26 13:55 — lightmap baker: textured albedo (meta pass)
+- LightmapScene: optional materialUv (per vertex), texture (per triangle) and textures (linear RGBA, bilinear repeat).
+  The baker computes each texel's albedo on the CPU (triangle albedo x texture at the texel's material UV) into buffer 8;
+  bounces use it where they land (fallback: the triangle albedo where no texel was found).
+- LightmapBakeMesh: albedoTexels / albedoWidth / albedoHeight; BakeSceneLightmap passes vertex uv and the texture.
+- TestLightmapTextured: box sides lit only by the floor's bounce: grey (0.122 x3) untextured, red (0.122 0.006 0.006).
