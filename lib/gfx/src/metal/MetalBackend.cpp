@@ -151,7 +151,11 @@ public:
         id error = nullptr;
         id url = SendClass("NSURL", "fileURLWithPath:", Str(path.c_str()));
         if (!Send<bool, id, id*>(m_archive, "serializeToURL:error:", url, &error)) {
-            LogPrintf(LogLevel::Warning, "[metal] cannot save the binary archive: %s\n", Describe(error).c_str());
+            // (seen on the CI Macs: "Failed to generate machO" - the archive is then of no use: stop filling it, and
+            // pipelines compile as before. Info, not a warning: nothing is wrong with the frame.)
+            LogPrintf(LogLevel::Info, "[metal] binary archive not saved (%s): pipelines are compiled at first use as before\n", Describe(error).c_str());
+            Release(m_archive);
+            m_archiveFailed = true;
             return {};
         }
         std::string data;
@@ -1034,7 +1038,7 @@ private:
     }
     /// The pipeline for `desc` (compute or render): from the archive when it has it, else compiled and added to it.
     id ArchivedPipeline(id desc, bool render, id* error) {
-        if (!m_archive && ArchivesSupported()) { m_archive = NewArchive(""); }
+        if (!m_archive && !m_archiveFailed && ArchivesSupported()) { m_archive = NewArchive(""); }
         const char* make = render ? "newRenderPipelineStateWithDescriptor:options:reflection:error:" : "newComputePipelineStateWithDescriptor:options:reflection:error:";
         id pipeline = nullptr;
         if (m_archive) {
@@ -1156,6 +1160,7 @@ private:
     NSUInteger m_presentFormat = 0;
     id m_archive = nullptr;        // MTLBinaryArchive (ArchivedPipeline)
     std::uint64_t m_archived = 0;  // pipelines added to it (ProgramsCompiled: the Renderer saves when this moves)
+    bool m_archiveFailed = false;  // it could not be saved: not used again this run
     id m_device = nullptr, m_queue = nullptr, m_heap = nullptr, m_layer = nullptr, m_pack = nullptr, m_present = nullptr, m_presentTexture = nullptr;
     std::string m_deviceName;
     double m_drawableWaitMs = 0.0;

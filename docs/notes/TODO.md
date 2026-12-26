@@ -20,7 +20,7 @@
       then a neural radiance cache in the lab3d gallery vs the current RT; after voxel radiance sweeping.
 
 - [ ] GLM native-API report (docs/research/reports/2026-12-26-glm-native-api-features.md) top ten, in its order:
-      1 dependency-based barriers DONE on Vulkan 26 Dec (+ step reordering by level DONE; todo: Metal/WebGPU equivalents; watch TestFluid splash outliers on CI); 2 MTLBinaryArchive DONE 26 Dec (check Mac CI first-use ms; build-time binaries not done)
+      1 dependency-based barriers DONE on Vulkan 26 Dec (+ step reordering by level DONE; todo: Metal/WebGPU equivalents; watch TestFluid splash outliers on CI); 2 MTLBinaryArchive: in, but serialize fails in the apps on CI Macs ("Failed to generate machO") -> archive dropped; find which pipelines; build-time binaries not done
       (150-542 ms first-use hitches on the Macs); 3 load-time warm-up DONE 26 Dec (compute; check xtx-win first-use ms); GPL + pipeline_binary not done
       (663-705 ms on xtx-win); 4 memory budget/priority/pageable DONE 26 Dec; 5 raster chains in native images to present;
       6 OIT per-pixel lists DONE (2026-12-26; lab3d key 5 knot demo done); Metal OIT imageblocks + raster order groups; 7 interlock OIT DONE 26 Dec (Vulkan + Metal ROG; local_read resolve not done) (interlock IS exposed on both
@@ -190,3 +190,5 @@
 
 - FTLC: link blocked by its bug (ufbx.c + std::function<void(const void*)>; repro in ftlc-build/repro) - report
   upstream (user decides: rysana.com/ftlc/issues), retry with a newer FTLC, then time a full engine build + run tests.
+
+- [ ] macmini coverage: model_viewer aborts (exit -6) on glTF NodePerformanceTest (job new since ed80e378).

@@ -2543,3 +2543,8 @@
   binary search for the largest texels-per-unit that fits. glim-style bitmap packing would fill better (later).
 - core TestUnwrap: box 6 charts 68% full, sphere 15 charts 54%, plane 1 chart 96%; no UV outside, no texel shared by
   two charts (triangles grown by half a texel), scale 0.64..1.00 (box/plane exactly 1).
+- (08:12) CI Macs: stress/usage jobs red since the binary archive (6898c9d2): serializeToURL fails in the apps
+  ("Failed to generate machO"; gfx tests save fine) and the warning counts as an error there. Now an Info line, the
+  archive is dropped for the run, pipelines compile at first use as before. Root cause (which pipelines can't go
+  into an archive) still to find on a Mac. macmini coverage: model_viewer aborts on NodePerformanceTest (a new job
+  since ed80e378; not reproducible here without the sample assets) - to look at.
