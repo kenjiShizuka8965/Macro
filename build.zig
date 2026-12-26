@@ -460,7 +460,8 @@ pub fn build(b: *std.Build) void {
         const basis = staticLib(ctx, "vendor_basisu");
         // Its own flags: vendor code needs libc++'s transitive includes (macOS: <random> without INFINITY otherwise).
         const basis_cpp: []const []const u8 = if (ctx.target.result.cpu.arch.isWasm()) &.{ "-std=c++20", "-fno-sanitize=undefined", "-fno-exceptions", "-msimd128" } else &.{ "-std=c++20", "-fno-sanitize=undefined" };
-        const defs = [_][]const u8{ "-DBASISD_SUPPORT_KTX2_ZSTD=1", "-DBASISD_SUPPORT_PVRTC1=0", "-DBASISD_SUPPORT_PVRTC2=0", "-DBASISD_SUPPORT_ATC=0", "-DBASISD_SUPPORT_FXT1=0", "-Wno-everything" };
+        // NDEBUG: its asserts are debug checks that a damaged file trips (sanity checks after them return false) - fuzz on xtx-win.
+        const defs = [_][]const u8{ "-DNDEBUG", "-DBASISD_SUPPORT_KTX2_ZSTD=1", "-DBASISD_SUPPORT_PVRTC1=0", "-DBASISD_SUPPORT_PVRTC2=0", "-DBASISD_SUPPORT_ATC=0", "-DBASISD_SUPPORT_FXT1=0", "-Wno-everything" };
         basis.root_module.addCSourceFiles(.{ .root = b.path("modules/media/src"), .files = &.{"basisu_transcoder_unit.cpp"}, .flags = std.mem.concat(b.allocator, []const u8, &.{ basis_cpp, &defs }) catch @panic("oom") });
         basis.root_module.addCSourceFiles(.{ .root = b.path("vendor/basisu"), .files = &.{"zstd/zstddeclib.c"}, .flags = &c_flags });
         media.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));

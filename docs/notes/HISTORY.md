@@ -2447,3 +2447,9 @@
   program cache (UseProgramCache: ProgramCacheKey = device + macOS version, Load/SaveProgramCache through a private
   temp file, ProgramsCompiled = additions so it saves when new ones appear). MACRO_METAL_ARCHIVE=0 turns it off.
   Compiles in the macOS cross build; first-use timings to compare on the Mac CI machines.
+
+## 2026-12-26 05:40 - xtx-win CI: fuzz fix
+- xtx-win fuzz failed on every run since 911907ba: basisu's assert (uncompressed level size) fires on a damaged
+  KTX2 - Windows builds keep C++ asserts. basisu now builds with -DNDEBUG (its sanity checks after the asserts
+  return false). The wasm build failures there were the RadianceSweep <algorithm> include (fixed b4e045d8).
+- Still open on xtx-win: chat-web FAIL now and then (relay sees the member, relays 0 messages) - looks like timing.
