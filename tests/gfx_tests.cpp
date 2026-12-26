@@ -2198,6 +2198,40 @@ Expr GroupSum(KernelContext& k, Expr tid, bool shared) {
 
 /// The memory checker (MemoryCheck.cpp): proves per-thread stores private, flags real races, enforces the
 /// workgroup-memory-in-LoopWhile rule, and takes the exact path for div / mod / sentinel indices.
+// Dependency-based barriers (Vulkan): two kernels on separate inputs need no barrier between them; the kernel that
+// combines them does. The picture is the software backend's either way.
+void TestDependencyBarriers() {
+    auto run = [](Backend backend, FrameStats* stats) {
+        CompileOptions o;
+        o.fusion = false; // (separate steps)
+        Renderer r(nullptr, o, backend);
+        std::vector<float> px;
+        for (int frame = 0; frame < 2; ++frame) {
+            FrameBuilder& f = r.BeginFrame();
+            const ImageDesc d = Desc(16, 16);
+            const Image a = f.Upload("a", d, Pattern(16, 16)), b = f.Upload("b", d, Pattern(16, 16));
+            const Image x = f.Kernel("double", {a}, d, [](KernelContext& k) { return k.Sample(0, 1, 0) * 2.0f; });
+            const Image y = f.Kernel("square", {b}, d, [](KernelContext& k) { const Expr v = k.Sample(0, 0, 1); return v * v; });
+            const Image z = f.Kernel("sum", {x, y}, d, [](KernelContext& k) { return k.Sample(0) + k.Sample(1); });
+            const ReadbackId id = f.Readback(z);
+            f.Present(z);
+            const FrameStats st = r.EndFrame();
+            if (stats) { *stats = st; }
+            if (const ImageData* img = r.Read(id)) { px = img->rgba; }
+        }
+        return px;
+    };
+    const auto ref = run(Backend::Software, nullptr);
+    FrameStats gpu;
+    const auto got = run(kGpu, &gpu);
+    if (got.empty()) { std::printf("dependency barriers: no GPU (skipped)\n"); return; }
+    double worst = 0;
+    for (std::size_t i = 0; i < ref.size() && i < got.size(); ++i) { worst = std::max(worst, double(std::fabs(ref[i] - got[i]))); }
+    std::printf("dependency barriers: %u barriers, %u left out; worst difference from software %.6f\n", gpu.barriers, gpu.barriersSkipped, worst);
+    CHECK(got.size() == ref.size() && worst < 1e-4);
+    if (kGpu == Backend::Vulkan) { CHECK(gpu.barriersSkipped >= 1); }
+}
+
 void TestMemoryCheck() {
     auto check = [](const char* what, const std::function<Expr(KernelContext&)>& body, std::uint32_t threads, std::uint32_t wantFindings, std::uint32_t wantErrors) {
         Renderer r(nullptr, CompileOptions{.replay = false, .skipUnchanged = false, .debug = 0}, Backend::Software);
@@ -4350,6 +4384,7 @@ int main() {
     run("TestRelease", &TestRelease);
     run("TestStorage", &TestStorage);
     run("TestMemoryCheck", &TestMemoryCheck);
+    run("TestDependencyBarriers", &TestDependencyBarriers);
     run("TestRadianceSweep", &TestRadianceSweep);
     run("TestRadianceBounce", &TestRadianceBounce);
     run("TestDisplayEncoding", &TestDisplayEncoding);

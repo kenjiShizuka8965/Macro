@@ -2412,3 +2412,14 @@
   (ufbx.c + std::function<void(const void*)> -> bogus const conversion; repro kept outside the repo).
 - FTLC found a real ODR bug: TextEdit.cpp defined AppendUtf8 a second time (Utf8.hpp has it inline) - removed,
   TextEdit.hpp includes Utf8.hpp.
+
+## 2026-12-26 04:05 - GLM #1: dependency-based barriers (Vulkan)
+- Decisions recorded in TODO (user, 03:45): order GLM ten -> leftovers -> glim -> own path tracer + baker -> neural
+  renderer (G-buffer -> colour, pretrained per scene + live fine-tune); own UV2 unwrapper; HW-only features on
+  behind capability checks, verified on CI.
+- VulkanBackend: a barrier goes before a step only when needed - kernels, compute steps and uploads after other
+  such steps skip it unless their heap ranges meet (read-after-write, write-after-write, write-after-read; storage
+  buffers whole, written when the kernel stores). Raster, copies and history steps keep a barrier before them.
+  FrameStats::barriers / barriersSkipped; MACRO_GFX_FULL_BARRIERS=1 restores one between every two steps.
+- gfx TestDependencyBarriers: independent kernels -> 1 barrier left out, identical to software. Suites pass.
+- Next for this: reorder independent steps in the plan (by dependency level) so more barriers drop.

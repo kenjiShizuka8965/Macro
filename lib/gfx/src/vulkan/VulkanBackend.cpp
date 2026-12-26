@@ -1420,9 +1420,48 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     bool blitted = false;
     VkImage presentFrom = VK_NULL_HANDLE; // the render target the window is blitted from (skips the copy into the heap)
     for (const HeapCopy& c : layout.uploads) { Copy(m_heap.buffer, heapAt(c.from), m_heap.buffer, heapAt(c.to), heapAt(c.words)); } // kept meshes
+    // Dependency-based barriers: a dispatch (kernel / compute step, or an upload) after other dispatches needs no barrier when it
+    // touches none of the heap ranges they wrote, and writes none they read (each step's ranges: its slots, storage
+    // buffers whole). Anything else (raster, copies, history) still gets one before it, as all steps used to.
+    out.barriers = out.barriersSkipped = 0;
+    struct Range { std::uint64_t from, to; };
+    std::vector<Range> pendingReads, pendingWrites, stepReads, stepWrites;
+    bool pending = false, pendingOther = false, chainedFromLast = false;
+    const bool fullBarriers = std::getenv("MACRO_GFX_FULL_BARRIERS") != nullptr;
+    auto rangeOf = [&](std::uint32_t slotIndex) { const std::uint64_t at = slotOffset[slotIndex]; return Range{at, at + ImageWords(plan.buffers[slotIndex])}; };
+    auto overlaps = [](const std::vector<Range>& a, const std::vector<Range>& b) {
+        for (const Range& x : a) { for (const Range& y : b) { if (x.from < y.to && y.from < x.to) { return true; } } }
+        return false;
+    };
     for (std::size_t i = 0; i < plan.steps.size(); ++i) {
         const Step& s = plan.steps[i];
         const FrameNode& node = nodes[s.node];
+        // (uploads too: a copy from this frame's staging area, which the host wrote, into the step's output)
+        const bool upload = s.kind == StepKind::Upload || s.kind == StepKind::Texture;
+        const bool dispatch = s.kind == StepKind::Kernel || s.kind == StepKind::Compute || upload;
+        stepReads.clear(), stepWrites.clear();
+        if (upload) {
+            if (s.output < plan.buffers.size()) { stepWrites.push_back(rangeOf(s.output)); }
+        } else if (dispatch) {
+            const bool stores = (s.kernel.OpKinds() & 4u) != 0;
+            for (std::size_t j = 0; j < s.inputs.size(); ++j) {
+                if (s.inputs[j] >= plan.buffers.size()) { continue; }
+                const bool storageBuffer = j + s.storage >= s.inputs.size();
+                stepReads.push_back(rangeOf(s.inputs[j]));
+                if (storageBuffer && stores) { stepWrites.push_back(rangeOf(s.inputs[j])); }
+            }
+            if (s.output < plan.buffers.size()) { stepWrites.push_back(rangeOf(s.output)); }
+        }
+        if (pending && !chainedFromLast) {
+            if (fullBarriers || !dispatch || pendingOther || overlaps(stepReads, pendingWrites) || overlaps(stepWrites, pendingWrites) || overlaps(stepWrites, pendingReads)) {
+                Barrier();
+                ++out.barriers;
+                pendingReads.clear(), pendingWrites.clear(), pendingOther = false;
+            } else {
+                ++out.barriersSkipped;
+            }
+        }
+        chainedFromLast = false;
         const bool timed = m_timestamps && slot.queries && (s.kind == StepKind::Kernel || s.kind == StepKind::Raster || s.kind == StepKind::Compute);
         if (timed) {
             m_api.vkCmdWriteTimestamp2(m_cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, query++);
@@ -1644,10 +1683,21 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                 break;
         }
         if (timed) { m_api.vkCmdWriteTimestamp2(m_cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, query++); }
-        // One global barrier between steps (GpuInterface.md) - except inside a chain of layered draws, which are one
-        // rendering instance (draws there are ordered by the rasteriser, blending in submission order).
-        if (!(s.kind == StepKind::Raster && RasterChainsToNext(plan, frame, i, true))) { Barrier(); }
+        // A barrier before the next step when it needs one (above) - never inside a chain of layered draws, which are
+        // one rendering instance (draws there are ordered by the rasteriser, blending in submission order).
+        if (s.kind == StepKind::Raster && RasterChainsToNext(plan, frame, i, true)) {
+            chainedFromLast = true;
+        } else {
+            pending = true;
+            if (dispatch) {
+                pendingReads.insert(pendingReads.end(), stepReads.begin(), stepReads.end());
+                pendingWrites.insert(pendingWrites.end(), stepWrites.begin(), stepWrites.end());
+            } else {
+                pendingOther = true;
+            }
+        }
     }
+    if (pending) { Barrier(), ++out.barriers; } // (history commits, readbacks and the next frame after all of it)
     for (const auto& [step, pending] : commits) {
         const Step& s = plan.steps[step];
         Copy(m_heap.buffer, heapAt(pending), m_heap.buffer, heapAt(histories[s.history].offset), heapAt(ImageWords(plan.buffers[s.inputs[0]])));

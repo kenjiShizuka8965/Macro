@@ -19,6 +19,7 @@ struct FrameOutput {
     std::vector<ImageData> readbacks;
     std::vector<FrameStats::StepTime> steps;
     std::uint32_t texturesUploaded = 0;
+    std::uint32_t barriers = 0, barriersSkipped = 0; ///< FrameStats::barriers / barriersSkipped
 };
 
 class IBackend {

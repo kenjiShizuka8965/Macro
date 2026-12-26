@@ -236,6 +236,7 @@ FrameStats Renderer::EndFrame() {
         if (check && m->lastChecked) { ++m->changedStreak; }
         stats.steps = m->output.steps;
         stats.texturesUploaded = m->output.texturesUploaded;
+        stats.barriers = m->output.barriers, stats.barriersSkipped = m->output.barriersSkipped;
     }
     m->lastChecked = check;
     stats.executeMs = Ms(t1);
