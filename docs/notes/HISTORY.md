@@ -2579,3 +2579,13 @@
 - Leak fix (fixLeaks, glim's): a compute step before the bake; 8 rays along each texel's surface (1.5 texels); the
   nearest back-face hit moves the texel past that face. Test (box on a floor running under it, directional light):
   floor texels just inside the box edge 0.000 -> 0.941 (open floor 0.941).
+
+## 2026-12-26 12:13 — path tracer: every light, emissive surfaces, roulette; lightmap falloff matched
+- Lightmap baker: falloff window²/(d²+1) and smoothstep spot cones as the raster; light colours sRGB-decoded × intensity.
+- GfxScene3D path tracer: one light picked per bounce from all of view.lights (16-float buffer kept in PathState — Storage
+  does NOT copy its data; a local vector read back as zeros), shadow ray to the light's distance, the raster's GGX+Lambert BRDF.
+  Emissive per-triangle buffer (RtCache::emissive) added on hits. Russian roulette from bounce 3.
+- Bug fixed: camera rays started at the camera point → wrong for orthographic views (floor shrank toward the centre).
+  Now: direction from two unprojected depths, origin where that line passes the camera.
+- TestPathTracerLights (MACRO_MODULE_TEST=path): floor under a point light 0.560 vs raster 0.561, aside 0.210 vs 0.210;
+  emissive panel lights the floor under it.

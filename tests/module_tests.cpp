@@ -2643,6 +2643,60 @@ static void TestSplitScreen2D() {
 /// Path tracing (reference mode): a red box on a grey floor under the sun. The image accumulates while nothing moves
 /// (noise falls), the floor next to the box picks up red bounce light, its shadow is darker than open floor, and
 /// moving the camera restarts the accumulation.
+// The path tracer lights a floor with every light (not just the sun) at the raster's falloff: a point light, one
+// bounce, black sky - the floor reads as the raster draws it. An emissive panel overhead lights the floor under it.
+static void TestPathTracerLights() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({10, 10}));
+    scene.CreateMesh(2, MakeBox({1, 0.05f, 1}));
+    auto run = [&](bool lamp, bool panel, bool trace = true) {
+        std::vector<float> px;
+        for (int i = 0; i < 48; ++i) {
+            View3D v;
+            v.width = 40, v.height = 40;
+            v.cameraPosition = {0, 20, 0.01f};
+            v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}, {0, 0, -1}), v.projection = Mat4::Orthographic(-5, 5, -5, 5, 0.1f, 50);
+            v.ambientSky = v.ambientGround = Color::Black();
+            if (lamp) { v.lights.push_back(Light3D::Point({-2, 2, 0}, Color::White(), 3.0f, 20.0f)); }
+            v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
+            v.rayTracing.pathTrace = trace, v.rayTracing.pathBounces = panel ? 2 : 1;
+            Draw3D floor;
+            floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color::White(), floor.material.roughness = 1;
+            v.draws = {floor};
+            if (panel) { // facing down at y = 1.5, over (2, 0): emissive 4 (its top is lit too, unseen from below)
+                Draw3D p;
+                p.mesh = MeshId{2}, p.world = Mat4::Translation({2, 1.5f, 0}), p.material.baseColor = Color::Black(), p.material.emissive = {4, 4, 4};
+                v.draws.push_back(p);
+            }
+            gfx::FrameBuilder& f = r.BeginFrame();
+            const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+            const gfx::ReadbackId id = f.Readback(img);
+            f.Present(img);
+            r.EndFrame();
+            scene.EndFrame();
+            if (const gfx::ImageData* d = r.Read(id)) { px = d->rgba; }
+        }
+        return px;
+    };
+    auto at = [](const std::vector<float>& px, float wx, float wz) {
+        const int x = std::clamp(int((wx + 5.0f) / 10.0f * 40), 0, 39), y = std::clamp(int((wz + 5.0f) / 10.0f * 40), 0, 39);
+        double s = 0; // (3x3 pixels: less noise)
+        for (int dy = -1; dy <= 1; ++dy) { for (int dx = -1; dx <= 1; ++dx) { s += px[(std::size_t(std::clamp(y + dy, 0, 39)) * 40 + std::size_t(std::clamp(x + dx, 0, 39))) * 4]; } }
+        return float(s / 9.0);
+    };
+    const auto lit = run(true, false), glow = run(false, true), raster = run(true, false, false);
+    CHECK(lit.size() == 40u * 40 * 4 && glow.size() == lit.size() && raster.size() == lit.size());
+    if (lit.size() != 40u * 40 * 4 || glow.size() != lit.size() || raster.size() != lit.size()) { return; }
+    // (the raster's own shading of the same floor is the reference: the path tracer must light it the same)
+    const float under = at(lit, -2, 0), aside = at(lit, 0, 0), rUnder = at(raster, -2, 0), rAside = at(raster, 0, 0);
+    const float underPanel = at(glow, 2, 0), farFromPanel = at(glow, -3, 0);
+    std::printf("path tracer lights: floor under a point light %.3f (raster %.3f), 2 m aside %.3f (raster %.3f); under an emissive panel %.3f, far %.3f\n",
+                under, rUnder, aside, rAside, underPanel, farFromPanel);
+    CHECK(rUnder > 0.3f && rUnder < 0.95f && std::fabs(under - rUnder) < 0.06f * rUnder && std::fabs(aside - rAside) < 0.08f * rAside);
+    CHECK(underPanel > 0.2f && underPanel > 4.0f * farFromPanel);
+}
+
 static void TestPathTracer() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -3783,9 +3837,10 @@ static void TestLightmapRender() {
         const float lBehind = at(live, 3, 0), bBehind = at(baked, 3, 0);
         std::printf("lightmap drawn: %u charts, %u texels; floor 2 m from the light %.3f (live light %.3f), 3 m %.3f (%.3f), behind the wall %.3f (%.3f)\n",
                     u.charts, map.texels, bNear, lNear, bMid, lMid, bBehind, lBehind);
-        // analytic E = I cos / d^2 at those points: 0.384 and 0.159 (the live light shows (1 - F) of it, about 0.9)
-        CHECK(std::fabs(bNear - 0.384f) < 0.12f * 0.384f && std::fabs(bMid - 0.159f) < 0.12f * 0.159f);
-        CHECK(bNear > lNear && bNear < lNear * 1.3f);
+        // analytic E = I cos / (d^2 + 1) at those points: 0.331 and 0.146 (the live light: about that, (1 - F) of the
+        // diffuse plus its specular)
+        CHECK(std::fabs(bNear - 0.331f) < 0.12f * 0.331f && std::fabs(bMid - 0.146f) < 0.12f * 0.146f);
+        CHECK(std::fabs(bNear - lNear) < 0.15f * lNear);
         CHECK(bBehind < 0.05f * lBehind);
     }
     device->Shutdown();
@@ -7230,6 +7285,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7325,6 +7381,7 @@ int main() {
     TestRayTracedScene();
     TestBakeVertexAo();
     TestPathTracer();
+    TestPathTracerLights();
     TestLensEffects();
     TestToonShading();
     TestVrStationMeshes();

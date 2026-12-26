@@ -2026,7 +2026,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             }
             std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
             std::vector<Vec3> positions;
-            m_rt.info.clear();
+            m_rt.info.clear(), m_rt.emissive.clear();
             for (const Item& item : items) {
                 const Mesh& mesh = m_meshes[item.d->mesh.value];
                 const std::span<const float> v = Vertices(mesh, *item.d, view);
@@ -2059,11 +2059,14 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                     }
                     info[7] = std::clamp(item.d->material.metallic, 0.0f, 1.0f), info[11] = std::clamp(item.d->material.roughness, 0.02f, 1.0f); // (the normals' w: the path tracer's lobes)
                     for (float x : info) { m_rt.info.push_back(std::bit_cast<std::uint32_t>(x)); }
+                    const Vec3 e = item.d->material.emissive; // (the path tracer: light the surface gives off, as the raster's)
+                    for (float x : {e.x, e.y, e.z, 0.0f}) { m_rt.emissive.push_back(std::bit_cast<std::uint32_t>(x)); }
                 }
             }
             m_rt.scene = gfx::RtScene::Build(positions);
             m_rt.hash = hash, m_rt.builtFrame = m_frameCount, ++m_rt.version;
             if (m_rt.info.empty()) { m_rt.info.assign(8, 0); }
+            if (m_rt.emissive.empty()) { m_rt.emissive.assign(4, 0); }
         }
         if (m_rt.scene.nodeCount > 0) {
             rtBuffers = gfx::RtUpload(f, "3D rt " + std::to_string(view.target.value), m_rt.scene, m_rt.version);
@@ -2798,18 +2801,25 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
     if (rts.pathTrace && m_rt.scene.nodeCount > 0 && rtInfo.IsValid()) {
         const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
         const gfx::ImageDesc d{W, H, gfx::Format::RGBA32F};
-        std::array<float, 4> toSun{0, 1, 0, 0}, sun{0, 0, 0, 0};
-        for (std::size_t li = 0; li < L.pos.size(); ++li) {
-            if (L.pos[li][3] >= 0.5f) { continue; } // (directional only)
-            toSun = {-L.dir[li][0], -L.dir[li][1], -L.dir[li][2], 0}, sun = {L.colour[li][0], L.colour[li][1], L.colour[li][2], 0};
-            if (L.colour[li][3] > 0.5f) { break; }
-        }
+        // Every light of the view (not only the shaded eight): 16 floats each - position, type; direction, range;
+        // linear colour x intensity, inner cone cos; outer cone cos. One is picked per bounce (next-event estimation).
         PathState& ps = m_paths[view.target.value];
+        std::vector<std::uint32_t>& pathLights = ps.lights;
+        pathLights.clear();
+        for (const Light3D& l : view.lights) {
+            const Vec3 dd = l.direction.Length() > 1e-6f ? l.direction.Normalized() : Vec3{0, -1, 0};
+            const auto c = linear(l.color, l.intensity);
+            for (float x : {l.position.x, l.position.y, l.position.z, float(int(l.type)), dd.x, dd.y, dd.z, std::max(l.range, 1e-4f), c[0], c[1], c[2], std::cos(l.innerCone),
+                            std::cos(l.outerCone), 0.0f, 0.0f, 0.0f}) {
+                pathLights.push_back(std::bit_cast<std::uint32_t>(x));
+            }
+        }
+        const int lightCount = int(pathLights.size() / 16);
+        if (pathLights.empty()) { pathLights.assign(16, 0); }
         std::uint64_t h = m_rt.version * 0x9E3779B97F4A7C15ull ^ (std::uint64_t(W) << 32 | H) ^ std::uint64_t(rts.pathBounces) << 56;
         auto mixF = [&](float v) { h = (h ^ std::bit_cast<std::uint32_t>(v)) * 0x100000001B3ull; };
         for (int c = 0; c < 4; ++c) { for (int r = 0; r < 4; ++r) { mixF(viewProj.m[c][r]); } }
-        for (float v : toSun) { mixF(v); }
-        for (float v : sun) { mixF(v); }
+        for (std::uint32_t v : pathLights) { h = (h ^ v) * 0x100000001B3ull; }
         for (float v : L.sky) { mixF(v); }
         if (h != ps.hash) { ps.hash = h, ps.samples = 0; }
         const std::string histName = "3D path " + std::to_string(view.target.value);
@@ -2819,13 +2829,16 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         std::vector<std::array<float, 4>> pu;
         for (int r = 0; r < 4; ++r) { pu.push_back({inv.m[0][r], inv.m[1][r], inv.m[2][r], inv.m[3][r]}); }
         pu.push_back({view.cameraPosition.x, view.cameraPosition.y, view.cameraPosition.z, 0});
-        pu.push_back(toSun), pu.push_back(sun), pu.push_back(L.sky), pu.push_back(L.ground);
+        pu.push_back({0, 1, 0, 0}), pu.push_back({0, 0, 0, 0}), pu.push_back(L.sky), pu.push_back(L.ground); // (5, 6: unused now)
         pu.push_back({float(ps.samples), 1.0f / float(ps.samples + 1), float(W), float(H)});
         const int bounces = std::clamp(rts.pathBounces, 1, 8);
         const Image inputs[] = {history};
-        const gfx::StorageBuffer rtBufs[] = {rtBuffers.nodes, rtBuffers.triangles, rtInfo};
+        const std::string tagRt = std::to_string(view.target.value);
+        const gfx::StorageBuffer rtBufs[] = {rtBuffers.nodes, rtBuffers.triangles, rtInfo,
+                                             f.Storage("3D rt emissive " + tagRt, std::uint32_t(m_rt.emissive.size()), m_rt.emissive, m_rt.version),
+                                             f.Storage("3D path lights " + tagRt, std::uint32_t(ps.lights.size()), ps.lights, h)};
         const bool hw = f.HardwareRayQuery();
-        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value), inputs, rtBufs, d, [pu, trace, bounces, hw](KernelContext& k) {
+        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value), inputs, rtBufs, d, [pu, trace, bounces, hw, lightCount](KernelContext& k) {
             using namespace macro::gfx; // (the integer ops of the random hash)
             k.SetHardwareRayQuery(hw);
             std::array<Expr, 10> u;
@@ -2842,10 +2855,17 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             };
             // the camera ray through a jittered point of the pixel (anti-aliasing comes with the accumulation)
             const Expr sx = (px.x() - 0.5f + rnd(1)) / u[9].z() * 2.0f - 1.0f, sy = 1.0f - (px.y() - 0.5f + rnd(2)) / u[9].w() * 2.0f;
-            const Expr clip = Combine(sx, sy, Expr(0.5f), Expr(1.0f));
-            const Expr wp = Combine(Dot4(u[0], clip), Dot4(u[1], clip), Dot4(u[2], clip), Dot4(u[3], clip));
-            const Expr cam = Combine(u[4].x(), u[4].y(), u[4].z(), Expr(0.0f));
-            const Expr dir0 = Normalize3(Combine(wp.x() / wp.w(), wp.y() / wp.w(), wp.z() / wp.w(), Expr(0.0f)) - cam);
+            // two depths of the pixel give the ray's direction; it starts on that line where it passes the camera
+            // (the camera itself for a perspective view, the camera's plane for an orthographic one)
+            auto unproject = [&](float z) {
+                const Expr clip = Combine(sx, sy, Expr(z), Expr(1.0f));
+                const Expr wp = Combine(Dot4(u[0], clip), Dot4(u[1], clip), Dot4(u[2], clip), Dot4(u[3], clip));
+                return Combine(wp.x() / wp.w(), wp.y() / wp.w(), wp.z() / wp.w(), Expr(0.0f));
+            };
+            const Expr nearP = unproject(0.25f), farP = unproject(0.75f);
+            const Expr dir0 = Normalize3(farP - nearP);
+            const Expr camAt = Combine(u[4].x(), u[4].y(), u[4].z(), Expr(0.0f));
+            const Expr cam = nearP + dir0 * Dot3(camAt - nearP, dir0);
             auto skyOf = [&](Expr d) { return Mix(u[8], u[7], Saturate(d.y() * 0.5f + 0.5f)); };
             Expr origin = Combine(cam.x(), cam.y(), cam.z(), Expr(1.0f)); // w: still going
             Expr dir = dir0, through = Expr(1.0f), radiance = Expr(0.0f);
@@ -2865,12 +2885,35 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 const Expr p = Combine(o.x(), o.y(), o.z(), Expr(0.0f)) + dir * hit.x() + n * 1e-3f;
                 const Expr metallic = k.Load(2, gfx::IAdd(at, gfx::Bits(7))).x(), rough = k.Load(2, gfx::IAdd(at, gfx::Bits(11))).x();
                 const Expr pSpec = metallic * 0.96f + 0.04f;
-                // the sun: a shadow ray (next-event estimation)
-                const Expr ndl = Max(Dot3(n, u[5]), Expr(0.0f));
-                const Expr shadowOrigin = Select(hitNow * ndl - 1e-4f, p, Combine(1e9f, 1e9f, 1e9f, 0.0f));
-                const Expr shadow = gfx::RtTrace(k, 0, 1, shadowOrigin, u[5], 1000.0f, true, 1024);
-                const Expr lit = Less(shadow.y(), Expr(-0.5f)) * hitNow * ndl;
-                radiance = radiance + through * albedo * u[6] * (lit * (Expr(1.0f) - pSpec)); // (the diffuse lobe's share)
+                radiance = radiance + through * k.Load(3, gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(4))) * hitNow; // emissive surfaces
+                if (lightCount > 0) { // one light, picked uniformly (weight: the count), with a shadow ray - the raster's falloff
+                    const Expr li = Min(Floor(rnd(40 + std::uint32_t(b)) * float(lightCount)), Expr(float(lightCount - 1)));
+                    const Expr la = gfx::IMul(gfx::ToInt(li), gfx::Bits(16));
+                    const Expr lp = k.Load(4, la), ld = k.Load(4, gfx::IAdd(la, gfx::Bits(4))), lc = k.Load(4, gfx::IAdd(la, gfx::Bits(8))), lx = k.Load(4, gfx::IAdd(la, gfx::Bits(12)));
+                    const Expr directional = Less(lp.w(), Expr(0.5f)), spot = Less(Expr(1.5f), lp.w());
+                    const Expr toL = Combine(lp.x(), lp.y(), lp.z(), 0.0f) - p;
+                    const Expr dist2 = Max(Dot3(toL, toL), Expr(1e-8f)), dist = Sqrt(dist2);
+                    const Expr l = Select(directional - 0.5f, Combine(-ld.x(), -ld.y(), -ld.z(), 0.0f), toL * (1.0f / dist));
+                    const Expr r = dist / ld.w(), window = Saturate(1.0f - r * r * r * r);
+                    const Expr t0 = Saturate((Dot3(-l, Combine(ld.x(), ld.y(), ld.z(), 0.0f)) - lx.x()) / Max(lc.w() - lx.x(), Expr(1e-4f)));
+                    const Expr fall = Select(directional - 0.5f, Expr(1.0f), window * window / (dist2 + 1.0f) * Select(spot - 0.5f, t0 * t0 * (3.0f - 2.0f * t0), Expr(1.0f)));
+                    const Expr ndl = Max(Dot3(n, l), Expr(0.0f));
+                    const Expr shadowOrigin = Select(hitNow * ndl * fall - 1e-9f, p, Combine(1e9f, 1e9f, 1e9f, 0.0f));
+                    const Expr shadow = gfx::RtTrace(k, 0, 1, shadowOrigin, l, 1000.0f, true, 1024);
+                    const Expr blocked = Less(Expr(-0.5f), shadow.y()) * Less(shadow.x(), Select(directional - 0.5f, Expr(1000.0f), dist - 2e-3f)); // (not past the light)
+                    const Expr lit = (1.0f - blocked) * hitNow * ndl * fall * float(lightCount);
+                    // the raster's BRDF (GGX + Lambert, x pi: the engine's convention) - the lights are never hit by a
+                    // bounce, so the whole of their reflection comes from here, highlights included
+                    const Expr rr = Clamp(rough, Expr(0.045f), Expr(1.0f)), a2 = rr * rr * rr * rr, kk = (rr + 1.0f) * (rr + 1.0f) / 8.0f;
+                    const Expr v = -dir, hv = Normalize3(l + v);
+                    const Expr nv = Max(Dot3(n, v), Expr(1e-4f)), nh = Max(Dot3(n, hv), Expr(0.0f)), vh = Max(Dot3(v, hv), Expr(0.0f));
+                    const Expr den = nh * nh * (a2 - 1.0f) + 1.0f;
+                    const Expr f0 = Mix(Expr(0.04f), Combine(albedo.x(), albedo.y(), albedo.z(), 0.0f), metallic);
+                    const Expr fres = f0 + (1.0f - f0) * Pow(1.0f - vh, Expr(5.0f));
+                    const Expr spec = a2 / (den * den) / ((ndl * (1.0f - kk) + kk) * (nv * (1.0f - kk) + kk) * 4.0f); // (D x pi x V)
+                    const Expr brdf = (1.0f - fres) * Combine(albedo.x(), albedo.y(), albedo.z(), 0.0f) * (1.0f - metallic) + fres * spec;
+                    radiance = radiance + through * brdf * Combine(lc.x(), lc.y(), lc.z(), 0.0f) * lit;
+                }
                 // the next bounce: diffuse (cosine-weighted: the cosine and 1/pi cancel against the pdf, throughput x
                 // albedo) or, with probability mix(0.04, 1, metallic), a glossy reflection (throughput x the specular
                 // colour: white on dielectrics, the albedo on metals) - the lobe chosen with its own weight, so no division
@@ -2887,7 +2930,15 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 const Expr specColour = Mix(Expr(1.0f), Combine(albedo.x(), albedo.y(), albedo.z(), Expr(1.0f)), metallic);
                 dir = Select(specular - 0.5f, glossy, diffuseDir);
                 through = through * Select(specular - 0.5f, specColour, Combine(albedo.x(), albedo.y(), albedo.z(), Expr(1.0f)));
-                origin = Combine(p.x(), p.y(), p.z(), hitNow);
+                // Russian roulette from the third bounce: a path whose throughput is low ends with the chance it lacks,
+                // the survivors weighted up by it (unbiased; fewer rays spent on paths that add little).
+                Expr alive2 = hitNow;
+                if (b >= 2) {
+                    const Expr q = Clamp(Max(Max(through.x(), through.y()), through.z()), Expr(0.05f), Expr(1.0f));
+                    const Expr survive = Less(rnd(50 + std::uint32_t(b)), q);
+                    through = through * (1.0f / q), alive2 = alive2 * survive;
+                }
+                origin = Combine(p.x(), p.y(), p.z(), alive2);
             }
             const Expr sample = Combine(radiance.x(), radiance.y(), radiance.z(), Expr(1.0f));
             return prev + (sample - prev) * u[9].y(); // running mean (the first frame: the sample itself)

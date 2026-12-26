@@ -4,7 +4,7 @@
 // reads the light already in the lightmap where its rays land instead of tracing whole paths (glim's approach,
 // docs/research/reports/2026-12-26-glim-notes.md). The UVs come from core/render/Unwrap.
 //
-// What is stored: irradiance E (linear RGB, in the lights' units: a light of colour I gives I cos / d^2) per texel;
+// What is stored: irradiance E (linear RGB, in the lights' units: a light of colour I gives I cos / (d^2 + 1)) per texel;
 // the engine's renderer shows a diffuse surface as albedo * E (no 1 / pi in its light units).
 #include <cstdint>
 #include <span>
@@ -28,7 +28,7 @@ struct LightmapLight {
     enum class Kind : std::uint8_t { Point, Directional, Spot };
     Kind kind = Kind::Point;
     Vec3 position{}, direction{0, -1, 0}; ///< direction: where the light shines (directional, spot)
-    Vec3 colour{1, 1, 1};                 ///< linear, times intensity: irradiance at 1 m (point / spot) or overall (directional)
+    Vec3 colour{1, 1, 1};                 ///< linear, times intensity; point / spot fall off as I / (d^2 + 1) (the engine's lights)
     float range = 0.0f;                   ///< point / spot: light fades to 0 here (smooth window); 0 = inverse square only
     float spotCos = 0.7f, spotSoftCos = 0.8f; ///< spot: outer / inner cone cosines
 };

@@ -3848,7 +3848,7 @@ void TestBc7Textures() {
 }
 
 // Lightmap baking: a floor, a red wall and a small square blocker under a point light, unwrapped and baked at 64x64.
-// Direct light matches I cos / d^2; the floor under the blocker is in shadow; bounces light that shadow and carry
+// Direct light matches I cos / (d^2 + 1) (the engine's falloff); the floor under the blocker is in shadow; bounces light that shadow and carry
 // the wall's red onto the floor next to it.
 void TestLightmapBake() {
     lib::LightmapScene scene;
@@ -3890,7 +3890,7 @@ void TestLightmapBake() {
     const lib::Lightmap direct = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
     o.bounces = 2, o.rays = 128;
     const lib::Lightmap bounced = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
-    auto analytic = [&](float x, float z) { const Vec3 d = Vec3{1, 3, 0} - Vec3{x, 0, z}; return 10.0f * (d.y / d.Length()) / d.LengthSquared(); };
+    auto analytic = [&](float x, float z) { const Vec3 d = Vec3{1, 3, 0} - Vec3{x, 0, z}; return 10.0f * (d.y / d.Length()) / (d.LengthSquared() + 1.0f); };
     const float open = texelAt(direct, -1, 1, 0), want = analytic(-1, 1), shadow = texelAt(direct, 1, 0, 0);
     const float shadowLit = texelAt(bounced, 1, 0, 0);
     const float redNear = texelAt(bounced, -1.8f, 0, 0) / std::max(texelAt(bounced, -1.8f, 0, 1), 1e-6f);

@@ -1,6 +1,7 @@
 #include "macro/render/BakeLightmap.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 
 #include "macro/core/render/Unwrap.hpp"
@@ -41,7 +42,8 @@ LightmapBakeResult BakeSceneLightmap(std::span<const LightmapBakeMesh> meshes, s
         gfx::lib::LightmapLight b;
         b.kind = l.type == Light3D::Type::Directional ? gfx::lib::LightmapLight::Kind::Directional : l.type == Light3D::Type::Spot ? gfx::lib::LightmapLight::Kind::Spot : gfx::lib::LightmapLight::Kind::Point;
         b.position = l.position, b.direction = l.direction;
-        b.colour = Vec3{l.color.r, l.color.g, l.color.b} * l.intensity;
+        auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }; // (the renderer decodes light colours)
+        b.colour = Vec3{lin(l.color.r), lin(l.color.g), lin(l.color.b)} * l.intensity;
         b.range = l.type == Light3D::Type::Directional ? 0.0f : l.range;
         b.spotCos = std::cos(l.outerCone), b.spotSoftCos = std::cos(l.innerCone);
         baked.push_back(b);

@@ -186,12 +186,12 @@ Lightmap BakeLightmap(Renderer& renderer, const LightmapScene& scene, std::span<
             const Expr dist2 = Max(Dot3(toLight, toLight), Expr(1e-8f)), dist = Sqrt(dist2);
             const Expr dirL = Select(directional, Combine(-ld.x(), -ld.y(), -ld.z(), 0.0f), toLight * (1.0f / dist));
             const Expr cosN = Max(Dot3(nn, dirL), Expr(0.0f));
-            // falloff: inverse square, windowed to 0 at the range (UE4's (1 - (d/r)^4)^2), 1 for directional
+            // falloff as the engine's lights: windowed (UE4's (1 - (d/r)^4)^2) over d^2 + 1, 1 for directional
             const Expr ratio = Select(Less(ld.w(), Expr(1e-6f)), Expr(0.0f), dist / Max(ld.w(), Expr(1e-6f))); // (range 0: no window)
             const Expr window = Saturate(1.0f - ratio * ratio * ratio * ratio);
-            const Expr fall = Select(directional, Expr(1.0f), window * window / dist2);
+            const Expr fall = Select(directional, Expr(1.0f), window * window / (dist2 + 1.0f));
             const Expr cone = Saturate((Dot3(Combine(-dirL.x(), -dirL.y(), -dirL.z(), 0.0f), ld) - lc.w()) / Max(lx.x() - lc.w(), Expr(1e-4f)));
-            const Expr spotFactor = Select(spot, cone, Expr(1.0f));
+            const Expr spotFactor = Select(spot, cone * cone * (3.0f - 2.0f * cone), Expr(1.0f)); // (smoothstep, as the renderer)
             const Expr tMax = Select(directional, Expr(1e6f), dist);
             const Expr lit = cosN * fall * spotFactor;
             const Expr hit = RtTrace(k, 0, 1, origin, dirL, 1e6f, true);
