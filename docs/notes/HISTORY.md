@@ -2398,3 +2398,17 @@
 - Test (module culling + full): two crossing panes - sorted: one pane wins both sides; layered: red in front on the
   left (+0.57), blue on the right (-0.58); an opaque card hides the layers behind it. Software and Vulkan identical.
   gfx/module/core suites, lint, fuzz-short, web build + WebGPU tests pass.
+
+## 2026-12-26 03:30 - tools/build.py (any compiler) + FTLC tried
+- tools/dev/build_model.py: build.zig's desktop targets as data (libraries, per-file flags, executables, link
+  lists); gen_cmake.py now imports it (CMakeLists.txt byte-identical).
+- tools/build.py: builds them with any compiler - clang/gcc/zig c++/ftlc (GCC-style) or cl/clang-cl (flags
+  translated); parallel, incremental (depfiles / /showIncludes + command hashes), archives via llvm-ar/ar/zig ar/lib
+  or direct object links, --test, --dry-run, --list. Output build-py/<compiler>-<opt>/ (gitignored).
+  Checked: clang 18 core_tests (145 s cold, 0.1 s no-op) + gfx_tests, tests pass.
+- FTLC: read the driver (network only in `ftlc upgrade`, via curl), built from source in its own folder:
+  stage0 with GCC 14 (apt; zig's clang ran out of memory on the unity file), stage1 = ftlc compiling itself
+  (40 s). Engine: compiles all core files in ~1.6 s (code generation happens at link), link fails on an FTLC bug
+  (ufbx.c + std::function<void(const void*)> -> bogus const conversion; repro kept outside the repo).
+- FTLC found a real ODR bug: TextEdit.cpp defined AppendUtf8 a second time (Utf8.hpp has it inline) - removed,
+  TextEdit.hpp includes Utf8.hpp.

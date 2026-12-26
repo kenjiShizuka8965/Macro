@@ -175,3 +175,6 @@
 - [ ] User checks: macOS DualSense + clean quit, macOS IME, HDR on PSVR2 / real HDR display, file dialogs on real
       machines, CRT look, manual tests M1-M16 (25 Dec: VR, Starlink WAN), Firefox file:// message
 - [ ] User: p2p key (~/.macro-ci/p2p-shared.key) on xtx-win
+
+- FTLC: link blocked by its bug (ufbx.c + std::function<void(const void*)>; repro in ftlc-build/repro) - report
+  upstream (user decides: rysana.com/ftlc/issues), retry with a newer FTLC, then time a full engine build + run tests.

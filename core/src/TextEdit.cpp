@@ -15,14 +15,6 @@ bool IsWordByte(unsigned char c) { return c >= 0x80 || (c >= '0' && c <= '9') ||
 bool IsSpace(unsigned char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 } // namespace
 
-void AppendUtf8(std::string& s, char32_t cp) {
-    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { cp = 0xFFFD; }
-    if (cp < 0x80) { s += char(cp); }
-    else if (cp < 0x800) { s += char(0xC0 | (cp >> 6)), s += char(0x80 | (cp & 0x3F)); }
-    else if (cp < 0x10000) { s += char(0xE0 | (cp >> 12)), s += char(0x80 | ((cp >> 6) & 0x3F)), s += char(0x80 | (cp & 0x3F)); }
-    else { s += char(0xF0 | (cp >> 18)), s += char(0x80 | ((cp >> 12) & 0x3F)), s += char(0x80 | ((cp >> 6) & 0x3F)), s += char(0x80 | (cp & 0x3F)); }
-}
-
 void TextEdit::SetText(std::string text) {
     m_text = std::move(text);
     m_caret = m_anchor = m_text.size();

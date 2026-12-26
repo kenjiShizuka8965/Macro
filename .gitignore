@@ -17,3 +17,4 @@ __pycache__/
 # pack signing / encryption keys and headers generated from them (macro_pack)
 *.key
 pack_keys.h
+build-py/

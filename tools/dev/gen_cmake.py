@@ -3,48 +3,10 @@
 Desktop targets only (Linux, Windows; macOS later): libraries, apps and tests, for clang (any CMake generator).
   python3 tools/dev/gen_cmake.py && cmake -S . -B build-cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
 """
-import re, pathlib
+import sys, pathlib
 
-root = pathlib.Path(__file__).resolve().parents[2]
-z = (root / "build.zig").read_text()
-
-def strings(text):
-    return re.findall(r'"([^"]+)"', text)
-
-def array(name):
-    return strings(re.search(r'const %s = \[_\]\[\]const u8\{(.*?)\};' % name, z, re.S).group(1))
-
-core = strings(re.search(r'b\.path\("core/src"\),\s*\.files = &\.\{(.*?)\}', z, re.S).group(1))
-runtime = strings(re.search(r'b\.path\("runtime/src"\), \.files = &\.\{(.*?)\}', z, re.S).group(1))
-wasm = strings(re.search(r'engineLib\(ctx, core, "wasm", &\.\{(.*?)\}', z).group(1))
-gfx = array("gfx_sources") + ["vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp", "webgpu/WebGpuUnavailable.cpp"]
-
-modules = {}
-for name, files, _vendor in re.findall(r'engineModule\(ctx, core, "(\w+)", &\.\{(.*?)\}, (null|"[^"]+")\)', z):
-    if "web/" in files or ".mm" in files:
-        continue  # web / Apple variants
-    srcs = [("${MACRO_DIALOGS}" if f == "dialogs" else f) for f in re.findall(r'"([^"]+)"|\b(dialogs)\b', files) for f in [f[0] or f[1]]]
-    modules[name] = ["modules/%s/src/%s" % (name, s) if not s.startswith("$") else "modules/%s/src/%s" % (name, s) for s in srcs]
-
-# the render module joins a fixed list with the GL files (std.mem.concat): both, as the desktop build has GL
-m = re.search(r'const render_gl: .*? &\.\{(.*?)\} else', z)
-r = re.search(r'engineModule\(ctx, core, "render", std\.mem\.concat\(.*?&\.\{ &\.\{(.*?)\}, render_gl', z)
-modules["render"] = ["modules/render/src/" + f for f in strings(r.group(1)) + strings(m.group(1))]
-
-# the net module is chosen by target (an if-expression): the desktop list
-m = re.search(r'const net = engineModule\(ctx, core, "net", .*? else &\.\{(.*?)\}, null\)', z)
-modules["net"] = ["modules/net/src/" + f for f in strings(m.group(1))]
-modules["media"] += ["modules/media/src/" + f for f in ("Ktx2.cpp", "Tiff.cpp", "Mp4Demux.cpp")]
-meshopt = ["vendor/meshoptimizer/" + f for f in array("meshopt_sources")]
-draco = ["vendor/draco/src/draco/" + f for f in array("draco_sources")]
-recast = ["vendor/recastnavigation/Recast/Source/" + f for f in array("recast_sources")] + ["vendor/recastnavigation/Detour/Source/" + f for f in array("detour_sources")]
-
-vendor_c = {}  # module -> [files]
-for mod, rootdir, listed, named in re.findall(r'addVendorC\(ctx, (\w+), "([^"]+)", &(?:\.\{(.*?)\}|(\w+))', z):
-    files = strings(listed) if listed else array(named)
-    vendor_c.setdefault(mod, []).extend("%s/%s" % (rootdir, f) for f in files)
-
-openxr = ["vendor/openxr/src/" + f for f in array("openxr_loader_sources")]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from build_model import root, z, core, runtime, wasm, gfx, modules, meshopt, draco, recast, vendor_c, openxr, public, vendor_inc, linked  # noqa: E402
 
 def lst(items):
     return "\n    ".join(items)
@@ -112,14 +74,6 @@ endif()
 set_source_files_properties(%s PROPERTIES COMPILE_OPTIONS "-std=c++17;-w" COMPILE_DEFINITIONS
     "XRLOADER_DISABLE_EXCEPTION_HANDLING;JSON_USE_EXCEPTION=0;XR_CURRENT_API_MAJOR_VERSION=1;XR_CURRENT_API_MINOR_VERSION=1;XR_CURRENT_API_PATCH_VERSION=65;FALLBACK_CONFIG_DIRS=\\"/etc/xdg\\";FALLBACK_DATA_DIRS=\\"/usr/local/share:/usr/share\\";SYSCONFDIR=\\"/etc\\";$<IF:$<BOOL:${WIN32}>,XR_OS_WINDOWS;XR_USE_PLATFORM_WIN32,XR_OS_LINUX>")
 """ % " ".join(openxr))
-
-def linked(var):
-    """The libraries build.zig links into the executable variable `var` (its `for (...) |lib| var.root_module.linkLibrary`)."""
-    m = re.search(r'for \(\[_\]\*std\.Build\.Step\.Compile\{([^}]*)\}\) \|lib\| %s\.root_module\.linkLibrary' % var, z)
-    if not m:
-        return None
-    names = [n.strip() for n in m.group(1).split(",") if n.strip()]
-    return [{"wasm_lib": "wasm"}.get(n, n) for n in names]
 
 def exe(name, sources, libs, var=None):
     libs = linked(var or name) or libs  # build.zig's list when it has one (stays in sync); else the one given here

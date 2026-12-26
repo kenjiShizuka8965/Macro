@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "macro/core/PlatformEvents.hpp"
+#include "macro/core/Utf8.hpp"
 
 namespace macro {
 
@@ -79,7 +80,6 @@ private:
     Kind m_lastKind = Kind::Other;
 };
 
-/// UTF-8 encode one code point.
-void AppendUtf8(std::string& out, char32_t codepoint);
+// AppendUtf8 (UTF-8 encode one code point): macro/core/Utf8.hpp (one definition; this header declared a second).
 
 } // namespace macro
